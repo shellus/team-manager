@@ -1,10 +1,12 @@
 import { CheckCircleOutlined, DeleteOutlined } from '@ant-design/icons';
-import { Button, Descriptions, Empty, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Descriptions, Empty, Space, Table, Tag, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AccountActivityView,
+  BillingAppliedDiscountView,
   BillingDetailView,
   BillingInvoiceView,
+  BillingUpcomingSeatChangeView,
   PersonalPaymentMethodView,
   SubscriptionDetailView,
   SubscriptionPaymentMethodBindingResult,
@@ -96,7 +98,84 @@ export function BillingSummary({ value, paymentMethodActions }: {
   }
 
   return <Space direction="vertical" size={16} className="panel-stack">
-    <Typography.Text type="secondary">账单快照：{formatTime(value.observedAt)}</Typography.Text>
+    <Space wrap>
+      <Typography.Text type="secondary">账单快照：{formatTime(value.observedAt)}</Typography.Text>
+      {value.source && (
+        <Tag color={value.source === 'admin_portal' ? 'geekblue' : 'default'}>
+          {value.source === 'admin_portal' ? '来源：admin.openai.com' : '来源：chatgpt.com'}
+        </Tag>
+      )}
+    </Space>
+    {value.upcomingSeatChanges && value.upcomingSeatChanges.length > 0 && (
+      <Alert
+        type="info"
+        showIcon
+        message="待生效席位变更（Upcoming changes）"
+        description={
+          <Space direction="vertical" size={4}>
+            {value.upcomingSeatChanges.map((change) => (
+              <Typography.Text key={change.seatType}>
+                {upcomingSeatChangeText(change)}
+              </Typography.Text>
+            ))}
+          </Space>
+        }
+      />
+    )}
+    {value.appliedDiscounts && value.appliedDiscounts.length > 0 && (
+      <>
+        <Typography.Title level={5}>已应用折扣</Typography.Title>
+        <Descriptions
+          bordered
+          size="small"
+          column={{ xs: 1, sm: 2 }}
+          items={value.appliedDiscounts.map((discount, index) => ({
+            key: `discount-${index}`,
+            label: discount.promoCampaignId ? `折扣 · ${discount.promoCampaignId}` : `折扣 #${index + 1}`,
+            children: appliedDiscountText(discount),
+          }))}
+        />
+      </>
+    )}
+    {(value.billingSchedule || value.wallet || value.autoReload) && (
+      <>
+        <Typography.Title level={5}>计费计划与余额</Typography.Title>
+        <Descriptions
+          bordered
+          size="small"
+          column={{ xs: 1, sm: 2 }}
+          items={[
+            ...(value.billingSchedule?.currentInterval ? [{
+              key: 'interval',
+              label: '计费周期',
+              children: value.billingSchedule.currentInterval === 'year' ? '按年计费' : value.billingSchedule.currentInterval === 'month' ? '按月计费' : value.billingSchedule.currentInterval,
+            }] : []),
+            ...(value.billingSchedule?.currentSeatCounts ? [{
+              key: 'schedule-seats',
+              label: '当前 / 下期计费席位',
+              children: `当前 Standard ${value.billingSchedule.currentSeatCounts.default} / Premium ${value.billingSchedule.currentSeatCounts.prolite}${value.billingSchedule.renewalSeatCounts ? ` → 下期 Standard ${value.billingSchedule.renewalSeatCounts.default} / Premium ${value.billingSchedule.renewalSeatCounts.prolite}` : ''}`,
+            }] : []),
+            ...(value.billingSchedule?.currentAmountMinor !== undefined ? [{
+              key: 'schedule-amount',
+              label: '当前 / 下期原价小计',
+              children: `${money(value.billingSchedule.currentAmountMinor, value.billingSchedule.currency)}${value.billingSchedule.renewalAmountMinor !== undefined ? ` → ${money(value.billingSchedule.renewalAmountMinor, value.billingSchedule.currency)}` : ''}`,
+            }] : []),
+            ...(value.wallet ? [{
+              key: 'wallet',
+              label: '钱包余额',
+              children: value.wallet.balance !== undefined
+                ? `${value.wallet.balance} ${value.wallet.displayCurrency ?? ''}`.trim()
+                : '—',
+            }] : []),
+            ...(value.autoReload ? [{
+              key: 'auto-reload',
+              label: '自动充值',
+              children: value.autoReload.isEnabled ? <Tag color="blue">已开启</Tag> : '已关闭',
+            }] : []),
+          ]}
+        />
+      </>
+    )}
     <Typography.Title level={5}>下期预计账单</Typography.Title>
     <InvoiceTable invoices={value.upcomingInvoice?[value.upcomingInvoice]:[]} empty="暂无下期预计账单" upcoming expectedPaymentAt={value.expectedPaymentAt} />
     <Typography.Title level={5}>最近发票</Typography.Title>
@@ -175,3 +254,30 @@ export function ActivityTimeline({ value, pageKey='activityPage' }: { value: Acc
 
 export function formatMoney(amount?:number|string,currency?:string){const value=typeof amount==='string'?Number(amount):amount;if(value===undefined||!Number.isFinite(value)||!currency)return '—';try{return new Intl.NumberFormat('zh-CN',{style:'currency',currency:currency.toUpperCase()}).format(value/100);}catch{return `${(value/100).toFixed(2)} ${currency.toUpperCase()}`;}}
 const money=formatMoney;
+
+function upcomingSeatChangeText(change: BillingUpcomingSeatChangeView): string {
+  const seatName = change.seatType === 'prolite' ? 'Premium' : 'Standard';
+  const direction = change.delta < 0 ? `减少 ${Math.abs(change.delta)} 席` : `增加 ${change.delta} 席`;
+  const effective = change.effectiveOn ? `（预计 ${formatTime(change.effectiveOn)} 生效）` : '（下次续费生效）';
+  return `${seatName} 席位：${change.currentQuantity} → ${change.renewalQuantity}（${direction}）${effective}`;
+}
+
+function appliedDiscountText(discount: BillingAppliedDiscountView): string {
+  const parts: string[] = [];
+  if (discount.discountType === 'fixed' && discount.amount !== undefined) {
+    parts.push(`每期固定减免 ${discount.amount} ${discount.currency ?? ''}`.trim());
+  } else if (discount.quantityOff !== undefined) {
+    parts.push(`减免 ${discount.quantityOff} 个席位`);
+  } else if (discount.amount !== undefined) {
+    parts.push(`减免 ${discount.amount} ${discount.currency ?? ''}`.trim());
+  } else {
+    parts.push(discount.discountType ?? '已应用折扣');
+  }
+  if (discount.durationNumPeriods !== undefined) {
+    parts.push(`共 ${discount.durationNumPeriods} 期`);
+  }
+  if (discount.expiresAt) {
+    parts.push(`有效期至 ${formatTime(discount.expiresAt)}`);
+  }
+  return parts.join(' · ');
+}

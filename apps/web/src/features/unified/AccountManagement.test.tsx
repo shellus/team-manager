@@ -21,7 +21,7 @@ describe("账号管理出口代理", () => {
     expect(proxyLabel({ proxyConfigured: false })).toBe("未配置（默认出口）");
   });
 
-  it("账号管理页展示出口代理与本地 Session", () => {
+  it("账号管理页展示出口代理、本地 Session 与 Admin Console Session 状态", () => {
     const html = renderToStaticMarkup(
       <App>
         <Management
@@ -30,11 +30,22 @@ describe("账号管理出口代理", () => {
             email: "account@example.com",
             proxyConfigured: false,
             hasSession: true,
+            adminSession: {
+              configured: true,
+              status: "valid",
+              cookieCount: 5,
+              cookieNames: ["oai-access-token.g1"],
+              hasAuthCookie: true,
+              tenantId: "tenant_demo",
+            },
           } as UnifiedAccountDetailView}
         />
       </App>,
     );
     expect(html).toContain("未配置（默认出口）");
     expect(html).toContain("可用");
+    expect(html).toContain("Admin Console Session");
+    expect(html).toContain("5 个 Cookie");
+    expect(html).toContain("tenant_demo");
   });
 });

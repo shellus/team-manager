@@ -57,6 +57,7 @@ import {
   type AccountWorkspacePersonRow,
 } from "./accountWorkspaceModel.js";
 import { WorkspacePromotionModal } from "./WorkspacePromotionModal.js";
+import { WorkspaceSeatAdjustModal } from "./WorkspaceSeatAdjustModal.js";
 import { useSearchParams } from "react-router-dom";
 import { SubscriptionPaymentMethodModal } from "../../components/SubscriptionPaymentMethodModal.js";
 import { errorMessage } from "../../api.js";
@@ -366,7 +367,7 @@ export function AccountWorkspacePanel({
           {
             key: "billing",
             label: "账单",
-            children: <BillingPanel workspace={workspace} accountId={account.id} workspaces={account.workspaces} selectedWorkspaceId={workspaceId} canManage={canManage} value={billing} subscription={subscription} busy={busy} run={run} reload={load} modal={params.get("modal")} setParams={setPanelParams} />,
+            children: <BillingPanel workspace={workspace} accountId={account.id} adminSession={account.adminSession} workspaces={account.workspaces} selectedWorkspaceId={workspaceId} canManage={canManage} value={billing} subscription={subscription} busy={busy} run={run} reload={load} onAccountChanged={onAccountChanged} modal={params.get("modal")} setParams={setPanelParams} />,
           },
           {
             key: "settings",
@@ -710,9 +711,10 @@ function expirationRemovalTag(slot?:SeatSlotView):ReactNode{
   return <Tooltip title={removal.error}><Tag color="orange">自动移除 {removal.attemptCount}/{removal.maxAttempts}</Tag></Tooltip>;
 }
 
-function BillingPanel({ workspace, accountId, workspaces, selectedWorkspaceId, canManage, value, subscription, busy, run, reload, modal, setParams }: {
+function BillingPanel({ workspace, accountId, adminSession, workspaces, selectedWorkspaceId, canManage, value, subscription, busy, run, reload, onAccountChanged, modal, setParams }: {
   workspace?: WorkspaceDetailView;
   accountId: string;
+  adminSession?: UnifiedAccountDetailView["adminSession"];
   workspaces: AccountWorkspaceLinkView[];
   selectedWorkspaceId?: string;
   canManage: boolean;
@@ -721,6 +723,7 @@ function BillingPanel({ workspace, accountId, workspaces, selectedWorkspaceId, c
   busy: string;
   run: (key: string, action: () => Promise<unknown>) => Promise<boolean>;
   reload: () => Promise<void>;
+  onAccountChanged: () => Promise<void>;
   modal: string | null;
   setParams: (values: Record<string, string | undefined>) => void;
 }) {
@@ -731,8 +734,10 @@ function BillingPanel({ workspace, accountId, workspaces, selectedWorkspaceId, c
   const renewalEnd = subscription?.endsAt ? formatTime(subscription.endsAt) : "当前计费周期结束";
   return <Space direction="vertical" size={16} className="panel-stack">
     <Space wrap>
+      <Button href={`https://admin.openai.com/workspace/${encodeURIComponent(workspace.externalId)}/billing`} target="_blank" rel="noreferrer">打开 Admin 账单管理</Button>
       <Button href={`https://chatgpt.com/account/manage?account_id=${encodeURIComponent(workspace.externalId)}`} target="_blank" rel="noreferrer">打开 ChatGPT 账单管理</Button>
       <Button icon={<ReloadOutlined />} disabled={!canManage} loading={busy === "billing"} onClick={() => void run("billing", async () => { await unifiedApi.refreshWorkspaceBilling(workspace.id, accountId); await reload(); })}>刷新账单</Button>
+      <Button disabled={!canManage} onClick={() => setParams({ modal: "workspace-seats" })}>调整席位数</Button>
       {paidSubscription && <Button
         danger={!renewalCancelled}
         disabled={!canManage || renewalCancelled}
@@ -759,6 +764,16 @@ function BillingPanel({ workspace, accountId, workspaces, selectedWorkspaceId, c
       onSetDefault: (paymentMethodId) => unifiedApi.setWorkspaceDefaultPaymentMethod(workspace.id, accountId, paymentMethodId),
       onRemove: (paymentMethodId) => unifiedApi.removeWorkspacePaymentMethod(workspace.id, accountId, paymentMethodId),
     }} />
+    <WorkspaceSeatAdjustModal
+      workspace={workspace}
+      accountId={accountId}
+      adminSession={adminSession}
+      subscription={subscription}
+      billing={value}
+      open={modal === "workspace-seats"}
+      onClose={() => setParams({ modal: undefined })}
+      onUpdated={async () => { await Promise.all([reload(), onAccountChanged()]); }}
+    />
     <WorkspacePromotionModal
       accountId={accountId}
       workspaces={workspaces}

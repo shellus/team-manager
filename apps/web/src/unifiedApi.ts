@@ -3,6 +3,8 @@ import type {
   AccountDeletionPreview,
   AccountDeletionResult,
   AccountGroupView,
+  AdminPortalSessionCheckResult,
+  AdminPortalSessionStatusView,
   AutomationOperationView,
   AccountWorkspaceRelationshipSyncResult,
   AccountWorkspaceJoinRequestResult,
@@ -39,6 +41,10 @@ import type {
   WorkspaceSettingMutationInput,
   WorkspacePromotionApplyResultView,
   WorkspacePromotionPreviewView,
+  WorkspaceSeatAdjustPreviewRequest,
+  WorkspaceSeatAdjustPreviewView,
+  WorkspaceSeatAdjustUpdateRequest,
+  WorkspaceSeatAdjustUpdateResultView,
   PromotionLookupView,
   RenewalOperationalOverviewView,
   SeatOperationalOverviewView,
@@ -165,6 +171,11 @@ export const unifiedApi = {
   clearResidentialProxy: (id: string) => request<{ cleared: true }>('DELETE', `/accounts/${id}/residential-proxy`),
   paymentMethodDefaults: (id: string) => request<PaymentMethodDefaults>('GET', `/accounts/${id}/payment-method-defaults`),
   accountSession: (id: string) => request<Record<string, unknown>>('GET', `/accounts/${id}/session`),
+  accountAdminSession: (id: string) => request<AdminPortalSessionStatusView>('GET', `/accounts/${id}/admin-session`),
+  saveAccountAdminSession: (id: string, body: unknown) => request<AdminPortalSessionStatusView>('PUT', `/accounts/${id}/admin-session`, body),
+  clearAccountAdminSession: (id: string) => request<{ cleared: true }>('DELETE', `/accounts/${id}/admin-session`),
+  checkAccountAdminSession: (id: string, workspaceId?: string) =>
+    request<AdminPortalSessionCheckResult>('POST', `/accounts/${id}/admin-session/check`, workspaceId ? { workspaceId } : {}),
   personalSpace: (id: string) => request<PersonalSpaceDetailView>('GET', `/accounts/${id}/personal-space`),
   updatePersonalSettings: (id: string, body: Record<string, unknown>) => request<PersonalSpaceDetailView>('PATCH', `/accounts/${id}/personal-space/settings`, body),
   refreshPersonalSpace: (id: string, resource?: PersonalSpaceRefreshResource) => request<PersonalSpaceDetailView>('POST', `/accounts/${id}/personal-space/refresh`, resource ? { resources: [resource] } : {}),
@@ -211,6 +222,10 @@ export const unifiedApi = {
     request<WorkspacePromotionPreviewView>('POST', `/workspaces/${id}/promotion/preview`, { executorAccountId, promoCode }),
   applyWorkspacePromotion: (id: string, executorAccountId: string, promoCode: string, acknowledgeRenewal: boolean) =>
     request<WorkspacePromotionApplyResultView>('POST', `/workspaces/${id}/promotion/apply`, { executorAccountId, promoCode, acknowledgeRenewal }),
+  previewWorkspaceSeats: (id: string, body: WorkspaceSeatAdjustPreviewRequest) =>
+    request<WorkspaceSeatAdjustPreviewView>('POST', `/workspaces/${id}/seats/preview`, body),
+  updateWorkspaceSeats: (id: string, body: WorkspaceSeatAdjustUpdateRequest) =>
+    request<WorkspaceSeatAdjustUpdateResultView>('POST', `/workspaces/${id}/seats/update`, body),
   lookupPromotion: (accountId: string, target: { kind: 'personal' | 'workspace'; workspaceId?: string }, promoCode: string) =>
     request<PromotionLookupView>('POST', `/accounts/${accountId}/promotion/lookup`, { target, promoCode }),
   createSeatSlot: (workspaceId: string, executorAccountId: string, body: SeatSlotInput) => request<unknown>('POST', `/workspaces/${workspaceId}/seat-slots`, { ...body, executorAccountId }),

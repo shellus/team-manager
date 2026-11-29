@@ -67,6 +67,23 @@ export interface AccountSessionRevisionTable {
   created_at: Generated<Timestamp>;
 }
 
+export interface AccountAdminSessionTable {
+  account_id: string;
+  ciphertext: string;
+  nonce: string;
+  auth_tag: string;
+  key_version: string;
+  plaintext_sha256: string;
+  cookie_names: JsonObject;
+  tenant_id: string | null;
+  actor_id: string | null;
+  source: Generated<string>;
+  status: Generated<string>;
+  checked_at: NullableTimestamp;
+  created_at: Generated<Timestamp>;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface AccountAccessContextTable extends AuditedTable {
   account_id: string;
   personal_space_id: string | null;
@@ -447,6 +464,7 @@ export interface Database {
   account_operational_summaries: AccountOperationalSummaryTable;
   personal_spaces: PersonalSpaceTable;
   account_session_revisions: AccountSessionRevisionTable;
+  account_admin_sessions: AccountAdminSessionTable;
   account_access_contexts: AccountAccessContextTable;
   workspaces: WorkspaceTable;
   workspace_memberships: WorkspaceMembershipTable;

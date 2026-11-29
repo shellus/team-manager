@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import type { Kysely } from 'kysely';
 import { isSeatType } from '@team-manager/shared';
 import type {
   AccountWorkspaceInvitationAcceptanceResult,
   AccountWorkspaceJoinRequestResult,
+  AdminPortalSessionCheckResult,
   EditableMemberRole,
   PromotionLookupView,
   SeatType,
@@ -10,8 +12,22 @@ import type {
   WorkspacePromotionApplyResultView,
   WorkspacePromotionPreviewView,
   WorkspacePromotionSubscriptionView,
+  WorkspaceSeatAdjustPreviewView,
+  WorkspaceSeatAdjustUpdateResultView,
+  WorkspaceSeatAmountBreakdownView,
+  WorkspaceSeatRecurringSummaryView,
   WorkspaceSettingMutationInput
 } from '@team-manager/shared';
+import {
+  AdminPortalApi,
+  AdminPortalApiError,
+  type AdminPortalBillingBundle,
+  type AdminPortalBillingOverviewResponse,
+  type AdminPortalBillingScheduleResponse,
+  type AdminPortalBillingSubscriptionResponse,
+  type AdminPortalSeatPreviewResponse,
+  type AdminPortalSeatRecurringSummary
+} from '../adminPortalApi.js';
 import type {
   ChatGptAccountCheckEntry,
   ChatGptMemberRemovalResponse,
@@ -363,10 +379,26 @@ export class WorkspaceOperationService {
   }
 
   async refreshBilling(workspaceId: string, executorAccountId: string) {
+    const adminContext = await this.adminPortalContext(workspaceId, executorAccountId, { optional: true });
+    if (adminContext) {
+      try {
+        const bundle = await adminContext.api.getBillingBundle();
+        const observedAt = new Date();
+        const billingPayload = buildAdminBillingSnapshotPayload(bundle);
+        await this.#billing.saveSnapshot({ kind: 'workspace', workspaceId }, billingPayload, observedAt);
+        const { account, subscription } = buildAdminSubscriptionSnapshot(bundle);
+        await this.saveSubscriptionSnapshot(workspaceId, adminContext.workspace, account, subscription);
+        return this.views.detailForAccount(workspaceId, executorAccountId);
+      } catch (error) {
+        if (!(await this.canFallbackToChatGptSession(executorAccountId))) {
+          throw asServiceError(error);
+        }
+      }
+    }
     const { api } = await this.context(workspaceId, executorAccountId);
     const payload = await api.getBillingSnapshotRaw();
-    await this.#billing.saveSnapshot({ kind: 'workspace', workspaceId }, payload, new Date());
-    await this.refreshSubscription(workspaceId, executorAccountId);
+    await this.#billing.saveSnapshot({ kind: 'workspace', workspaceId }, { ...payload, source: 'chatgpt_backend' }, new Date());
+    await this.refreshSubscriptionLegacy(workspaceId, executorAccountId);
     return this.views.detailForAccount(workspaceId, executorAccountId);
   }
 
@@ -374,10 +406,214 @@ export class WorkspaceOperationService {
   async invoice(workspaceId: string, invoiceId: string) { const item=await this.#billing.invoice({kind:'workspace',workspaceId},invoiceId); if(!item)throw new ServiceError(404,'发票不存在'); return item; }
 
   async refreshSubscription(workspaceId: string, executorAccountId: string) {
+    const adminContext = await this.adminPortalContext(workspaceId, executorAccountId, { optional: true });
+    if (adminContext) {
+      try {
+        const context = await adminContext.api.resolveContext();
+        const [subscriptionRaw, overviewDetails] = await Promise.all([
+          adminContext.api.getBillingSubscription(),
+          adminContext.api.getBillingOverview('overview_details', true)
+        ]);
+        const billingSchedule = await adminContext.api.getBillingSchedule().catch((error) => {
+          if (error instanceof AdminPortalApiError && error.status === 401) throw error;
+          return null;
+        });
+        const { account, subscription } = buildAdminSubscriptionSnapshot({
+          context,
+          subscription: subscriptionRaw,
+          overviewDetails,
+          overviewCore: null,
+          billingSchedule,
+          paymentMethods: null,
+          transactionHistory: null,
+          seatPreferences: null,
+          wallet: null,
+          autoReload: null
+        });
+        await this.saveSubscriptionSnapshot(workspaceId, adminContext.workspace, account, subscription);
+        return this.subscription(workspaceId);
+      } catch (error) {
+        if (!(await this.canFallbackToChatGptSession(executorAccountId))) {
+          throw asServiceError(error);
+        }
+      }
+    }
+    return this.refreshSubscriptionLegacy(workspaceId, executorAccountId);
+  }
+
+  private async refreshSubscriptionLegacy(workspaceId: string, executorAccountId: string) {
     const { api, workspace } = await this.context(workspaceId, executorAccountId);
     const [account, subscription] = await Promise.all([api.checkAccount(), api.getSubscription()]);
     await this.saveSubscriptionSnapshot(workspaceId, workspace, account, subscription);
     return this.subscription(workspaceId);
+  }
+
+  async checkAdminSession(accountId: string, workspaceIdInput?: string): Promise<AdminPortalSessionCheckResult> {
+    try {
+      const account = await this.db.selectFrom('accounts').select(['id', 'remote_user_id'])
+        .where('id', '=', accountId).executeTakeFirst();
+      if (!account) throw new ServiceError(404, '账号不存在');
+      const adminSession = await this.sessions.getAdminSession(accountId);
+      if (!adminSession) {
+        return {
+          valid: false,
+          status: await this.sessions.getAdminSessionStatus(accountId),
+          error: '账号尚未配置 Admin Console Session'
+        };
+      }
+      const targetWorkspace = await this.resolveAdminCheckWorkspace(accountId, workspaceIdInput);
+      const actorId = await this.resolveAdminActorId(
+        accountId,
+        adminSession.actorId,
+        account.remote_user_id,
+        targetWorkspace.id
+      );
+      const proxy = await this.operational.proxy(accountId);
+      const api = this.createAdminPortalApi({
+        accountId,
+        workspaceExternalId: targetWorkspace.external_id,
+        cookies: adminSession.cookies,
+        tenantId: adminSession.tenantId,
+        actorId,
+        proxy
+      });
+      try {
+        const resolved = await api.resolveContext(true);
+        const status = await this.sessions.getAdminSessionStatus(accountId);
+        return {
+          valid: true,
+          status,
+          workspaceId: targetWorkspace.id,
+          workspaceExternalId: targetWorkspace.external_id,
+          ...(resolved.actorId ? { actorId: resolved.actorId } : {}),
+          ...(resolved.tenantId ? { tenantId: resolved.tenantId } : {})
+        };
+      } catch (error) {
+        if (error instanceof AdminPortalApiError && (error.status === 401 || error.status === 403 || error.status === 409)) {
+          return {
+            valid: false,
+            status: await this.sessions.getAdminSessionStatus(accountId),
+            workspaceId: targetWorkspace.id,
+            workspaceExternalId: targetWorkspace.external_id,
+            error: error.message
+          };
+        }
+        throw error;
+      }
+    } catch (error) {
+      throw asServiceError(error);
+    }
+  }
+
+  async previewSeatAdjustment(
+    workspaceId: string,
+    executorAccountId: string,
+    input: {
+      defaultSeats: number;
+      proliteSeats?: number;
+      autoApplySeatsPromo?: boolean;
+      flowId?: string;
+      mutationAttemptId?: string;
+    }
+  ): Promise<WorkspaceSeatAdjustPreviewView> {
+    try {
+      const requested = validateSeatAdjustmentTarget(input.defaultSeats, input.proliteSeats ?? 0);
+      const adminContext = await this.adminPortalContext(workspaceId, executorAccountId);
+      const occupied = await this.resolveOccupiedFixedSeats(workspaceId, adminContext.api);
+      assertSeatAdjustmentSafetyGate(requested, occupied);
+      const flowId = text(input.flowId) ?? randomUUID();
+      const mutationAttemptId = text(input.mutationAttemptId) ?? randomUUID();
+      const rawPreview = await adminContext.api.previewSeatUpdate({
+        flowId,
+        mutationAttemptId,
+        updatedSeatQuantities: [
+          { seat_type: 'default', quantity: requested.default },
+          { seat_type: 'prolite', quantity: requested.prolite }
+        ],
+        autoApplySeatsPromo: input.autoApplySeatsPromo ?? true
+      });
+      return buildSeatAdjustPreviewView({
+        flowId,
+        mutationAttemptId,
+        preview: rawPreview,
+        occupied,
+        requested
+      });
+    } catch (error) {
+      throw asServiceError(error);
+    }
+  }
+
+  async updateSeats(
+    workspaceId: string,
+    executorAccountId: string,
+    input: {
+      defaultSeats: number;
+      proliteSeats?: number;
+      autoApplySeatsPromo?: boolean;
+      flowId?: string;
+      mutationAttemptId?: string;
+      prorationQuoteId?: string | null;
+    }
+  ): Promise<WorkspaceSeatAdjustUpdateResultView> {
+    try {
+      const flowId = text(input.flowId);
+      const mutationAttemptId = text(input.mutationAttemptId);
+      if (!flowId || !mutationAttemptId) {
+        throw new ServiceError(400, '提交席位调整前必须先执行预览，缺少 flowId 或 mutationAttemptId');
+      }
+      const requested = validateSeatAdjustmentTarget(input.defaultSeats, input.proliteSeats ?? 0);
+      const adminContext = await this.adminPortalContext(workspaceId, executorAccountId);
+      const occupied = await this.resolveOccupiedFixedSeats(workspaceId, adminContext.api);
+      assertSeatAdjustmentSafetyGate(requested, occupied);
+
+      await adminContext.api.updateSeats({
+        flowId,
+        mutationAttemptId,
+        updatedSeatQuantities: [
+          { seat_type: 'default', quantity: requested.default },
+          { seat_type: 'prolite', quantity: requested.prolite }
+        ],
+        autoApplySeatsPromo: input.autoApplySeatsPromo ?? true,
+        prorationQuoteId: input.prorationQuoteId ?? null
+      });
+
+      let refreshed = false;
+      let refreshError: string | undefined;
+      try {
+        await this.refreshBilling(workspaceId, executorAccountId);
+        refreshed = true;
+      } catch (error) {
+        refreshError = asServiceError(error).message;
+      }
+
+      const [subscription, billing] = await Promise.all([
+        this.subscription(workspaceId),
+        this.billing(workspaceId)
+      ]);
+      await this.activity(executorAccountId, workspaceId, 'workspace_seats_updated', {
+        flowId,
+        mutationAttemptId,
+        prorationQuoteId: input.prorationQuoteId ?? null,
+        requestedSeats: { default: requested.default, prolite: requested.prolite },
+        occupiedSeats: occupied,
+        refreshed,
+        ...(refreshError ? { refreshError } : {})
+      }).catch(() => undefined);
+
+      return {
+        accepted: true,
+        flowId,
+        mutationAttemptId,
+        requestedSeats: { default: requested.default, prolite: requested.prolite },
+        refreshed,
+        ...(refreshError ? { refreshError } : {}),
+        ...(subscription ? { subscription } : {}),
+        ...(billing ? { billing } : {})
+      };
+    } catch (error) {
+      throw asServiceError(error);
+    }
   }
 
   async cancelRenewal(workspaceId: string, executorAccountId: string) {
@@ -468,12 +704,17 @@ export class WorkspaceOperationService {
 
   async subscription(workspaceId: string) {
     const row = await this.db.selectFrom('workspace_subscription_snapshots').selectAll().where('workspace_id', '=', workspaceId).orderBy('observed_at', 'desc').executeTakeFirst();
-    return row ? { observedAt: new Date(row.observed_at as any).toISOString(), plan: row.normalized_plan,
-      rawPlanCode: row.raw_plan_code, status: row.status, willRenew: row.will_renew,
-      effectiveAt: row.effective_at ? new Date(row.effective_at as any).toISOString() : undefined,
-      endsAt: row.ends_at ? new Date(row.ends_at as any).toISOString() : undefined,
+    return row ? {
+      observedAt: new Date(row.observed_at as any).toISOString(),
+      plan: row.normalized_plan,
+      ...(row.raw_plan_code ? { rawPlanCode: row.raw_plan_code } : {}),
+      status: row.status,
+      ...(row.will_renew === null ? {} : { willRenew: row.will_renew }),
+      ...(row.effective_at ? { effectiveAt: new Date(row.effective_at as any).toISOString() } : {}),
+      ...(row.ends_at ? { endsAt: new Date(row.ends_at as any).toISOString() } : {}),
       ...(row.fixed_seat_capacity === null ? {} : { fixedSeatCapacity: row.fixed_seat_capacity }),
-      ...(row.subscription_seats_in_use === null ? {} : { subscriptionSeatsInUse: row.subscription_seats_in_use }) } : undefined;
+      ...(row.subscription_seats_in_use === null ? {} : { subscriptionSeatsInUse: row.subscription_seats_in_use })
+    } : undefined;
   }
 
   async settings(workspaceId: string) {
@@ -606,6 +847,192 @@ export class WorkspaceOperationService {
         next_renewal_at: subscription.active_until ?? account.nextRenewalOn ?? workspace.next_renewal_at
       }).where('id', '=', workspaceId).execute();
     });
+  }
+
+  private async adminPortalContext(
+    workspaceId: string,
+    executorAccountId: string,
+    options: { requireManageable?: boolean; optional: true }
+  ): Promise<{ workspace: NonNullable<Awaited<ReturnType<WorkspaceRepository['findById']>>>; api: AdminPortalApi } | undefined>;
+  private async adminPortalContext(
+    workspaceId: string,
+    executorAccountId: string,
+    options?: { requireManageable?: boolean; optional?: false }
+  ): Promise<{ workspace: NonNullable<Awaited<ReturnType<WorkspaceRepository['findById']>>>; api: AdminPortalApi }>;
+  private async adminPortalContext(
+    workspaceId: string,
+    executorAccountId: string,
+    options: { requireManageable?: boolean; optional?: boolean } = {}
+  ) {
+    try {
+      if (options.requireManageable !== false) await this.#workspaces.requireManageableBy(workspaceId, executorAccountId);
+      const workspace = await this.#workspaces.findById(workspaceId);
+      if (!workspace) throw new ServiceError(404, 'Workspace 不存在');
+      const adminSession = await this.sessions.getAdminSession(executorAccountId);
+      if (!adminSession || Object.keys(adminSession.cookies).length === 0) {
+        if (options.optional) return undefined;
+        throw new ServiceError(409, '执行账号尚未配置 admin.openai.com 会话，请先导入 Admin Console Session');
+      }
+      const account = await this.db.selectFrom('accounts').select('remote_user_id')
+        .where('id', '=', executorAccountId).executeTakeFirst();
+      const actorId = await this.resolveAdminActorId(
+        executorAccountId,
+        adminSession.actorId,
+        account?.remote_user_id,
+        workspace.id
+      );
+      const proxy = await this.operational.proxy(executorAccountId);
+      const api = this.createAdminPortalApi({
+        accountId: executorAccountId,
+        workspaceExternalId: workspace.external_id,
+        cookies: adminSession.cookies,
+        tenantId: adminSession.tenantId,
+        actorId,
+        proxy
+      });
+      return { workspace, api };
+    } catch (error) {
+      throw asServiceError(error);
+    }
+  }
+
+  private async resolveAdminActorId(
+    accountId: string,
+    adminSessionActorId?: string,
+    accountRemoteUserId?: string | null,
+    workspaceId?: string
+  ): Promise<string | undefined> {
+    const direct = text(adminSessionActorId) ?? text(accountRemoteUserId);
+    if (direct) return direct;
+    if (workspaceId) {
+      const scoped = await this.db.selectFrom('workspace_memberships')
+        .select('remote_user_id')
+        .where('workspace_id', '=', workspaceId)
+        .where('account_id', '=', accountId)
+        .where('status', '=', 'active')
+        .where('remote_user_id', 'is not', null)
+        .orderBy('observed_at', 'desc')
+        .executeTakeFirst();
+      const scopedId = text(scoped?.remote_user_id);
+      if (scopedId) return scopedId;
+    }
+    const fallback = await this.db.selectFrom('workspace_memberships')
+      .select('remote_user_id')
+      .where('account_id', '=', accountId)
+      .where('status', '=', 'active')
+      .where('remote_user_id', 'is not', null)
+      .orderBy('observed_at', 'desc')
+      .executeTakeFirst();
+    return text(fallback?.remote_user_id);
+  }
+
+  private createAdminPortalApi(input: {
+    accountId: string;
+    workspaceExternalId: string;
+    cookies: Record<string, string>;
+    tenantId?: string;
+    actorId?: string;
+    proxy?: string;
+  }): AdminPortalApi {
+    return new AdminPortalApi({
+      workspaceId: input.workspaceExternalId,
+      cookies: input.cookies,
+      tenantId: input.tenantId,
+      actorId: input.actorId,
+      proxy: input.proxy,
+      onSetCookieHeaders: async (headers) => {
+        await this.sessions.mergeAdminSessionSetCookies(input.accountId, headers);
+      },
+      onContextResolved: async ({ tenantId, actorId }) => {
+        await this.sessions.updateAdminSessionMetadata(input.accountId, {
+          status: 'valid',
+          checkedAt: new Date(),
+          ...(tenantId ? { tenantId } : {}),
+          ...(actorId ? { actorId } : {})
+        });
+      },
+      onAuthFailure: async () => {
+        await this.sessions.updateAdminSessionMetadata(input.accountId, {
+          status: 'invalid',
+          checkedAt: new Date()
+        });
+      }
+    }, this.transport);
+  }
+
+  private async canFallbackToChatGptSession(accountId: string): Promise<boolean> {
+    const session = await this.sessions.currentSession(accountId);
+    return Boolean(session);
+  }
+
+  private async resolveAdminCheckWorkspace(accountId: string, workspaceIdInput?: string) {
+    if (workspaceIdInput?.trim()) {
+      const target = workspaceIdInput.trim();
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target);
+      const workspace = isUuid
+        ? await this.db.selectFrom('workspaces').select(['id', 'external_id'])
+          .where((eb) => eb.or([eb('id', '=', target), eb('external_id', '=', target.toLowerCase())]))
+          .executeTakeFirst()
+        : await this.db.selectFrom('workspaces').select(['id', 'external_id'])
+          .where('external_id', '=', target.toLowerCase())
+          .executeTakeFirst();
+      if (!workspace) throw new ServiceError(404, '指定的 Workspace 不存在');
+      return workspace;
+    }
+    const manageable = await this.db.selectFrom('workspace_memberships as m')
+      .innerJoin('workspaces as w', 'w.id', 'm.workspace_id')
+      .select(['w.id', 'w.external_id'])
+      .where('m.account_id', '=', accountId)
+      .where('m.status', '=', 'active')
+      .where('m.normalized_role', 'in', ['owner', 'admin'])
+      .orderBy('w.updated_at', 'desc')
+      .executeTakeFirst();
+    if (manageable) return manageable;
+    const anyWorkspace = await this.db.selectFrom('workspace_memberships as m')
+      .innerJoin('workspaces as w', 'w.id', 'm.workspace_id')
+      .select(['w.id', 'w.external_id'])
+      .where('m.account_id', '=', accountId)
+      .where('m.status', '=', 'active')
+      .orderBy('w.updated_at', 'desc')
+      .executeTakeFirst();
+    if (anyWorkspace) return anyWorkspace;
+    throw new ServiceError(400, '该账号暂无活动 Workspace，请传入 workspaceId 以验证 Admin Console Session');
+  }
+
+  private async resolveOccupiedFixedSeats(
+    workspaceId: string,
+    adminApi: AdminPortalApi
+  ): Promise<{ default: number; prolite: number; totalFixed: number }> {
+    const [members, invitations] = await Promise.all([
+      this.db.selectFrom('workspace_memberships').select('seat_type')
+        .where('workspace_id', '=', workspaceId).where('status', '=', 'active').execute(),
+      this.db.selectFrom('workspace_invitations').select('seat_type')
+        .where('workspace_id', '=', workspaceId).where('status', '=', 'pending').execute()
+    ]);
+    let localDefault = 0;
+    let localProlite = 0;
+    for (const row of [...members, ...invitations]) {
+      if (row.seat_type === 'default') localDefault += 1;
+      else if (row.seat_type === 'prolite') localProlite += 1;
+    }
+    let remoteDefault = 0;
+    let remoteProlite = 0;
+    try {
+      const overview = await adminApi.getBillingOverview('overview_details', true);
+      const counts = overview.billing?.seat_type_counts;
+      const assigned = overview.billing?.subscription?.assigned;
+      remoteDefault = Math.max(finite(counts?.default) ?? 0, finite(assigned?.default) ?? 0);
+      remoteProlite = Math.max(finite(counts?.prolite) ?? 0, finite(assigned?.prolite) ?? 0);
+    } catch (error) {
+      if (error instanceof AdminPortalApiError && error.status === 401) throw error;
+    }
+    const occupiedDefault = Math.max(localDefault, remoteDefault);
+    const occupiedProlite = Math.max(localProlite, remoteProlite);
+    return {
+      default: occupiedDefault,
+      prolite: occupiedProlite,
+      totalFixed: occupiedDefault + occupiedProlite
+    };
   }
 
   private async context(
@@ -838,4 +1265,258 @@ function assertPromotionSubscription(value: ChatGptSubscriptionResponse): void {
 
 export function promotionRequiresRenewalAcknowledgement(value: ChatGptSubscriptionResponse): boolean {
   return value.will_renew !== true;
+}
+
+export function validateSeatAdjustmentTarget(
+  defaultSeats: unknown,
+  proliteSeats: unknown
+): { default: number; prolite: number; totalFixed: number } {
+  if (typeof defaultSeats !== 'number' || !Number.isSafeInteger(defaultSeats) || defaultSeats < 0) {
+    throw new ServiceError(400, 'Standard 席位数必须为非负整数');
+  }
+  if (typeof proliteSeats !== 'number' || !Number.isSafeInteger(proliteSeats) || proliteSeats < 0) {
+    throw new ServiceError(400, 'Premium 席位数必须为非负整数');
+  }
+  const totalFixed = defaultSeats + proliteSeats;
+  if (totalFixed < 1) {
+    throw new ServiceError(400, '调整后的固定席位总数至少为 1');
+  }
+  return { default: defaultSeats, prolite: proliteSeats, totalFixed };
+}
+
+export function assertSeatAdjustmentSafetyGate(
+  requested: { default: number; prolite: number; totalFixed: number },
+  occupied: { default: number; prolite: number; totalFixed: number }
+): void {
+  if (requested.default < occupied.default) {
+    throw new ServiceError(
+      409,
+      `目标 Standard 席位数 (${requested.default}) 不能小于当前已占用固定席位数 (${occupied.default})，请先移除成员或撤销邀请`
+    );
+  }
+  if (requested.prolite < occupied.prolite) {
+    throw new ServiceError(
+      409,
+      `目标 Premium 席位数 (${requested.prolite}) 不能小于当前已占用席位数 (${occupied.prolite})，请先调整成员席位`
+    );
+  }
+  if (requested.totalFixed < occupied.totalFixed) {
+    throw new ServiceError(
+      409,
+      `目标固定席位总数 (${requested.totalFixed}) 不能小于当前已占用固定席位数 (${occupied.totalFixed})`
+    );
+  }
+}
+
+export function buildAdminBillingSnapshotPayload(bundle: AdminPortalBillingBundle): Record<string, unknown> {
+  const overviewBilling = bundle.overviewDetails.billing;
+  const seatTypeCounts = overviewBilling?.seat_type_counts ?? overviewBilling?.subscription?.assigned;
+  const transactions = bundle.transactionHistory?.transactions ?? [];
+  const invoices = {
+    data: transactions.map((tx) => ({
+      id: tx.id,
+      amount: tx.amount,
+      amount_due: tx.amount,
+      currency: tx.currency,
+      status: tx.status,
+      created_at: tx.created_at,
+      invoice_url: tx.invoice_url,
+      hosted_invoice_url: tx.invoice_url,
+      product: tx.product
+    }))
+  };
+  const upcomingInvoice = buildSyntheticUpcomingInvoice(bundle.billingSchedule, bundle.subscription);
+  return {
+    source: 'admin_portal',
+    invoices,
+    ...(upcomingInvoice ? { upcomingInvoice } : {}),
+    ...(bundle.paymentMethods ? { paymentMethods: bundle.paymentMethods } : {}),
+    ...(seatTypeCounts ? { seatTypeCounts } : {}),
+    adminSubscription: bundle.subscription,
+    adminOverview: bundle.overviewDetails,
+    ...(bundle.overviewCore ? { adminOverviewCore: bundle.overviewCore } : {}),
+    ...(bundle.billingSchedule ? { billingSchedule: bundle.billingSchedule } : {}),
+    ...(bundle.seatPreferences ? { seatPreferences: bundle.seatPreferences } : {}),
+    ...(bundle.wallet ? { wallet: bundle.wallet } : {}),
+    ...(bundle.autoReload ? { autoReload: bundle.autoReload } : {})
+  };
+}
+
+function buildSyntheticUpcomingInvoice(
+  schedule: AdminPortalBillingScheduleResponse | null,
+  subscription: AdminPortalBillingSubscriptionResponse
+): Record<string, unknown> | undefined {
+  if (!schedule || subscription.will_renew === false) return undefined;
+  const interval = schedule.current_price_interval === 'year' ? 'year' : 'month';
+  const renewalBucket = interval === 'year' ? schedule.renewal?.year : schedule.renewal?.month;
+  const subtotal = finite(renewalBucket?.amount) ?? finite(schedule.current?.amount);
+  if (subtotal === undefined) return undefined;
+  const minorExp = finite(schedule.minor_unit_exponent) ?? 2;
+  const multiplier = Math.pow(10, minorExp);
+  let fixedDiscountMinor = 0;
+  for (const discount of schedule.applied_discounts ?? []) {
+    if (discount.discount_type === 'fixed' && typeof discount.amount === 'number' && Number.isFinite(discount.amount)) {
+      fixedDiscountMinor += Math.round(discount.amount * multiplier);
+    }
+  }
+  const amountDue = Math.max(0, subtotal - fixedDiscountMinor);
+  const renewalSeats = schedule.renewal?.seat_counts ?? schedule.current?.seat_counts;
+  const totalSeats = (finite(renewalSeats?.default) ?? 0) + (finite(renewalSeats?.prolite) ?? 0);
+  const unitAmount = finite(schedule.plan_seat_prices?.current_unit?.default) ?? finite(schedule.monthly_seat_prices?.default);
+  return {
+    id: 'admin-portal-upcoming',
+    status: 'draft',
+    subtotal,
+    amount_due: amountDue,
+    currency: (schedule.currency ?? 'USD').toLowerCase(),
+    period_end: schedule.effective_on ?? subscription.active_until ?? undefined,
+    billing_reason: 'subscription_cycle',
+    lines: {
+      data: [{
+        description: 'ChatGPT Business (admin.openai.com)',
+        quantity: totalSeats > 0 ? totalSeats : undefined,
+        price: unitAmount !== undefined ? { unit_amount: unitAmount } : undefined
+      }]
+    }
+  };
+}
+
+export function buildAdminSubscriptionSnapshot(bundle: AdminPortalBillingBundle): {
+  account: Pick<ChatGptAccountCheckEntry, 'planType' | 'workspaceName' | 'nextRenewalOn'>;
+  subscription: ChatGptSubscriptionResponse;
+} {
+  const overviewSub = bundle.overviewDetails.billing?.subscription;
+  const adminSub = bundle.subscription;
+  const schedule = bundle.billingSchedule;
+  const seatCapacities = overviewSub?.seat_capacity ?? [];
+
+  let entitledFromCapacity = 0;
+  let hasCapacityFact = false;
+  for (const entry of seatCapacities) {
+    if ((entry.type === 'default' || entry.type === 'prolite') && typeof entry.paid === 'number' && Number.isSafeInteger(entry.paid)) {
+      entitledFromCapacity += entry.paid;
+      hasCapacityFact = true;
+    }
+  }
+  const scheduleCounts = schedule?.current?.seat_counts;
+  const entitledFromSchedule = scheduleCounts
+    ? (finite(scheduleCounts.default) ?? 0) + (finite(scheduleCounts.prolite) ?? 0)
+    : undefined;
+
+  const seatsEntitled = hasCapacityFact
+    ? entitledFromCapacity
+    : finite(overviewSub?.seats_entitled) ?? (entitledFromSchedule && entitledFromSchedule > 0 ? entitledFromSchedule : undefined);
+
+  const assigned = overviewSub?.assigned;
+  const assignedFixed = assigned ? (finite(assigned.default) ?? 0) + (finite(assigned.prolite) ?? 0) : undefined;
+  const seatsInUse = finite(adminSub.member_count) ?? finite(overviewSub?.seats_in_use) ?? assignedFixed;
+
+  const rawPlanType = adminSub.is_usage_based === true
+    ? 'business_usage_based'
+    : text(overviewSub?.plan_type) ?? 'team';
+  const activeUntil = text(adminSub.active_until) ?? text(overviewSub?.active_until);
+  const activeStart = text(overviewSub?.active_start);
+  const willRenew = typeof adminSub.will_renew === 'boolean'
+    ? adminSub.will_renew
+    : typeof overviewSub?.will_renew === 'boolean'
+      ? overviewSub.will_renew
+      : undefined;
+
+  return {
+    account: {
+      planType: rawPlanType,
+      workspaceName: text(adminSub.workspace_name),
+      nextRenewalOn: activeUntil
+    },
+    subscription: {
+      id: text(adminSub.subscription_id) ?? text(overviewSub?.id),
+      plan_type: rawPlanType,
+      ...(seatsEntitled !== undefined && seatsEntitled >= 1 ? { seats_entitled: seatsEntitled } : {}),
+      ...(seatsInUse !== undefined ? { seats_in_use: seatsInUse } : {}),
+      ...(seatCapacities.length > 0 ? { seat_capacity: seatCapacities } : {}),
+      ...(activeStart ? { active_start: activeStart } : {}),
+      ...(activeUntil ? { active_until: activeUntil } : {}),
+      ...(text(overviewSub?.billing_period) ? { billing_period: text(overviewSub?.billing_period) } : {}),
+      ...(text(overviewSub?.scheduled_billing_period) ? { scheduled_billing_period: text(overviewSub?.scheduled_billing_period) } : {}),
+      ...(willRenew !== undefined ? { will_renew: willRenew } : {}),
+      ...(text(adminSub.cancellation_outcome ?? overviewSub?.cancellation_outcome)
+        ? { cancellation_outcome: text(adminSub.cancellation_outcome ?? overviewSub?.cancellation_outcome) }
+        : {}),
+      ...(text(overviewSub?.billing_currency ?? schedule?.currency)
+        ? { billing_currency: text(overviewSub?.billing_currency ?? schedule?.currency) }
+        : {}),
+      ...(typeof (adminSub.is_delinquent ?? overviewSub?.is_delinquent) === 'boolean'
+        ? { is_delinquent: Boolean(adminSub.is_delinquent ?? overviewSub?.is_delinquent) }
+        : {})
+    }
+  };
+}
+
+export function buildSeatAdjustPreviewView(input: {
+  flowId: string;
+  mutationAttemptId: string;
+  preview: AdminPortalSeatPreviewResponse;
+  occupied: { default: number; prolite: number; totalFixed: number };
+  requested: { default: number; prolite: number; totalFixed: number };
+}): WorkspaceSeatAdjustPreviewView {
+  const { flowId, mutationAttemptId, preview, occupied, requested } = input;
+  return {
+    flowId,
+    mutationAttemptId,
+    currency: (text(preview.currency) ?? 'USD').toUpperCase(),
+    ...(text(preview.change_effective_at) ? { changeEffectiveAt: text(preview.change_effective_at) } : {}),
+    ...(preview.effective_on !== undefined ? { effectiveOn: preview.effective_on } : {}),
+    ...(preview.proration_quote_id !== undefined ? { prorationQuoteId: preview.proration_quote_id } : {}),
+    ...(preview.operation_requires_payment !== undefined ? { operationRequiresPayment: preview.operation_requires_payment } : {}),
+    amountDue: parseAmountBreakdown(preview.amount_due),
+    ...(finite(preview.applied_balance) !== undefined ? { appliedBalance: finite(preview.applied_balance) } : {}),
+    currentRecurring: parseRecurringSummary(preview.current_recurring),
+    proposedRecurring: parseRecurringSummary(preview.proposed_recurring),
+    ...(preview.default_payment_method ? {
+      defaultPaymentMethod: {
+        ...(text(preview.default_payment_method.card_brand) ? { brand: text(preview.default_payment_method.card_brand) } : {}),
+        ...(text(preview.default_payment_method.card_last4) ? { last4: text(preview.default_payment_method.card_last4) } : {})
+      }
+    } : {}),
+    occupiedSeats: occupied,
+    requestedSeats: requested
+  };
+}
+
+function parseAmountBreakdown(value?: { amount?: number; tax_amount?: number; amount_excluding_tax?: number }): WorkspaceSeatAmountBreakdownView {
+  return {
+    amount: finite(value?.amount) ?? 0,
+    taxAmount: finite(value?.tax_amount) ?? 0,
+    amountExcludingTax: finite(value?.amount_excluding_tax) ?? finite(value?.amount) ?? 0
+  };
+}
+
+function parseRecurringSummary(value?: AdminPortalSeatRecurringSummary): WorkspaceSeatRecurringSummaryView {
+  const seatQuantities = (value?.seat_quantities ?? [])
+    .filter((item): item is { seat_type: 'default' | 'prolite'; quantity: number } =>
+      (item.seat_type === 'default' || item.seat_type === 'prolite') && typeof item.quantity === 'number'
+    )
+    .map((item) => ({ seatType: item.seat_type, quantity: item.quantity }));
+  const lineItems = (value?.line_items ?? [])
+    .filter((item): item is { seat_type: 'default' | 'prolite'; quantity: number; unit_amount: number; subtotal_amount: number; tax_behavior?: string } =>
+      (item.seat_type === 'default' || item.seat_type === 'prolite')
+      && typeof item.quantity === 'number'
+      && typeof item.unit_amount === 'number'
+      && typeof item.subtotal_amount === 'number'
+    )
+    .map((item) => ({
+      seatType: item.seat_type,
+      quantity: item.quantity,
+      unitAmount: item.unit_amount,
+      subtotalAmount: item.subtotal_amount,
+      ...(text(item.tax_behavior) ? { taxBehavior: text(item.tax_behavior) } : {})
+    }));
+  return {
+    ...(text(value?.price_interval) ? { priceInterval: text(value?.price_interval) } : {}),
+    seatQuantities,
+    subtotalAmount: finite(value?.subtotal_amount) ?? 0,
+    discountAmount: finite(value?.discount_amount) ?? 0,
+    amountDue: parseAmountBreakdown(value?.amount_due),
+    lineItems
+  };
 }

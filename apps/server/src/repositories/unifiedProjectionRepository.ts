@@ -41,10 +41,11 @@ export class UnifiedProjectionRepository {
     const rows = await new AccountRepository(this.db).list(filters);
     const ids = rows.map((row) => row.id);
     const extras = ids.length === 0 ? [] : (await sql<{
-      id: string; group_id: string; has_member: boolean; has_credential: boolean;
+      id: string; group_id: string; has_member: boolean; has_credential: boolean; has_admin_session: boolean;
     }>`select a.id, a.group_id,
           exists(select 1 from workspace_memberships wm where wm.account_id=a.id and wm.status='active' and wm.normalized_role not in ('owner','admin')) has_member,
-          exists(select 1 from workspace_credentials wc where wc.account_id=a.id and wc.status='active') has_credential
+          exists(select 1 from workspace_credentials wc where wc.account_id=a.id and wc.status='active') has_credential,
+          exists(select 1 from account_admin_sessions aas where aas.account_id=a.id) has_admin_session
         from accounts a
         where a.id = any(${ids}::uuid[])`.execute(this.db)).rows;
     const operations = ids.length === 0 ? [] : (await sql<any>`
@@ -65,6 +66,7 @@ export class UnifiedProjectionRepository {
         group: { id: row.group_id, name: row.group_name },
         isBanned: row.is_banned,
         hasSession: Boolean(row.current_session_revision_id),
+        hasAdminSession: extra?.has_admin_session ?? false,
         hasManageableWorkspace: row.has_manageable_workspace,
         isWorkspaceMember: extra?.has_member ?? false,
         hasWorkspaceCredential: extra?.has_credential ?? false,
@@ -159,6 +161,7 @@ export class UnifiedProjectionRepository {
       } } : {}),
       personalPlan: normalizePersonalPlan(base.personal_plan),
       ...(summary.hasSession ? { session: await this.sessions.currentSession(id) as UnifiedAccountDetailView['session'] } : {}),
+      adminSession: await this.sessions.getAdminSessionStatus(id),
       personalSpace: {
         id: base.personal_space_id,
         ...(base.remote_account_id ? { remoteAccountId: base.remote_account_id } : {}),

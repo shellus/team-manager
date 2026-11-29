@@ -13,7 +13,8 @@ from curl_cffi.curl import CURLINFO_HEADER_IN, CURLINFO_HEADER_OUT, CURLINFO_TEX
 
 BASE_URL = os.environ.get("TEAMMGR_CHATGPT_BASE_URL", "https://chatgpt.com").rstrip("/") + "/"
 CODEX_AUTH_BASE_URL = "https://auth.openai.com/"
-ALLOWED_BASE_URLS = {BASE_URL, CODEX_AUTH_BASE_URL}
+ADMIN_PORTAL_BASE_URL = "https://admin.openai.com/"
+ALLOWED_BASE_URLS = {BASE_URL, CODEX_AUTH_BASE_URL, ADMIN_PORTAL_BASE_URL}
 PROXY_URL = os.environ.get("TEAMMGR_CHATGPT_PROXY", "").strip()
 IMPERSONATE = os.environ.get("TEAMMGR_CURL_CFFI_IMPERSONATE", "chrome110").strip() or "chrome110"
 REQUEST_TIMEOUT = float(os.environ.get("TEAMMGR_CURL_CFFI_TIMEOUT", "60"))

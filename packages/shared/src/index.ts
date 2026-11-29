@@ -21,6 +21,21 @@ export type {
   ChatGptSessionParseResult
 } from './sessionInput.js';
 
+export {
+  extractTenantIdFromAdminCookies,
+  hasAdminPortalAuthCookie,
+  inspectAdminPortalSessionInput,
+  mergeAdminPortalSetCookies,
+  parseAdminPortalSessionInput,
+  serializeAdminPortalCookieHeader
+} from './adminSessionInput.js';
+export type {
+  AdminPortalCookieRecord,
+  AdminPortalSessionInputInspection,
+  AdminPortalSessionParseResult,
+  ParsedAdminPortalSessionInput
+} from './adminSessionInput.js';
+
 export const SEAT_TYPES = ['default', 'usage_based', 'prolite'] as const;
 export type SeatType = (typeof SEAT_TYPES)[number];
 

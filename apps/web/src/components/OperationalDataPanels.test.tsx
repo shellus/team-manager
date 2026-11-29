@@ -52,6 +52,38 @@ describe('支付方式操作', () => {
       { id: 'pm_new', type: 'card', brand: 'visa', last4: '1881', isDefault: false },
     ], removedPaymentMethodIds).map((paymentMethod) => paymentMethod.id)).toEqual(['pm_new']);
   });
+
+  it('展示 admin.openai.com 账单来源、已应用折扣与待生效席位变更摘要', () => {
+    const html = renderToStaticMarkup(
+      <App>
+        <BillingSummary
+          value={{
+            ...billing,
+            source: 'admin_portal',
+            appliedDiscounts: [{
+              discountType: 'fixed',
+              amount: 35,
+              currency: 'AUD',
+              durationNumPeriods: 48,
+              promoCampaignId: 'promo-partner-demo-AU-AUD',
+            }],
+            upcomingSeatChanges: [{
+              seatType: 'default',
+              currentQuantity: 3,
+              renewalQuantity: 2,
+              delta: -1,
+              effectiveOn: '2026-11-29T01:54:09.000Z',
+            }],
+          }}
+        />
+      </App>,
+    );
+    expect(html).toContain('来源：admin.openai.com');
+    expect(html).toContain('待生效席位变更');
+    expect(html).toContain('Standard 席位：3 → 2');
+    expect(html).toContain('已应用折扣');
+    expect(html).toContain('每期固定减免 35 AUD');
+  });
 });
 
 function render() {

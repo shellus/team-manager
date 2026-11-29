@@ -36,6 +36,7 @@ export interface UnifiedAccountSummaryView {
   group: Pick<AccountGroupView, 'id' | 'name'>;
   isBanned: boolean;
   hasSession: boolean;
+  hasAdminSession?: boolean;
   hasManageableWorkspace: boolean;
   isWorkspaceMember: boolean;
   hasWorkspaceCredential: boolean;
@@ -49,6 +50,31 @@ export interface UnifiedAccountSummaryView {
   lastError?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type AdminPortalSessionHealthStatus = 'valid' | 'invalid' | 'unknown' | 'missing';
+
+export interface AdminPortalSessionStatusView {
+  configured: boolean;
+  status: AdminPortalSessionHealthStatus;
+  cookieCount: number;
+  cookieNames: string[];
+  hasAuthCookie: boolean;
+  tenantId?: string;
+  actorId?: string;
+  source?: string;
+  checkedAt?: string;
+  updatedAt?: string;
+}
+
+export interface AdminPortalSessionCheckResult {
+  valid: boolean;
+  status: AdminPortalSessionStatusView;
+  workspaceId?: string;
+  workspaceExternalId?: string;
+  actorId?: string;
+  tenantId?: string;
+  error?: string;
 }
 
 export interface BulkUpdateAccountsRequest {
@@ -266,14 +292,165 @@ export interface BillingSeatTypeCountsView {
   prolite?: number;
 }
 
+export interface BillingAppliedDiscountView {
+  discountType?: string;
+  amount?: number;
+  currency?: string;
+  durationNumPeriods?: number;
+  expiresAt?: string;
+  promoCampaignId?: string;
+  quantityOff?: number;
+}
+
+export interface BillingUpcomingSeatChangeView {
+  seatType: 'default' | 'prolite';
+  currentQuantity: number;
+  renewalQuantity: number;
+  delta: number;
+  effectiveOn?: string;
+  pendingUnoccupiedRemoval?: number;
+}
+
+export interface BillingSeatOptionsView {
+  minimumTotalSeats?: number;
+  maximumTotalSeats?: number;
+  includePremium?: boolean;
+  canManageSeats?: boolean;
+}
+
+export interface BillingScheduleSummaryView {
+  currentInterval?: string;
+  scheduledInterval?: string | null;
+  effectiveOn?: string;
+  currency?: string;
+  currentAmountMinor?: number;
+  renewalAmountMinor?: number;
+  currentSeatCounts?: { default: number; prolite: number };
+  renewalSeatCounts?: { default: number; prolite: number };
+  unitPrices?: { default?: number; prolite?: number };
+  taxPercent?: number;
+}
+
+export interface BillingWalletSummaryView {
+  displayCurrency?: string;
+  balance?: number;
+  refreshedAt?: string;
+}
+
+export interface BillingAutoReloadSummaryView {
+  isEnabled: boolean;
+  rechargeThreshold?: number | null;
+  rechargeTarget?: number | null;
+  rechargeMonthlyLimit?: number | null;
+  rechargeMonthlyRemaining?: number | null;
+}
+
+export interface BillingSeatPreferencesSummaryView {
+  defaultSeatType?: string;
+  autoAcceptRequests?: boolean;
+  autoApproveSeatUpgrades?: boolean;
+}
+
 export interface BillingDetailView {
   expectedPaymentAt?: string;
   observedAt: string;
+  source?: 'admin_portal' | 'chatgpt_backend';
   upcomingInvoice?: BillingInvoiceView;
   invoices: BillingInvoiceView[];
   paymentMethods: PersonalPaymentMethodView[];
   billingIdentity?: BillingIdentityView;
   seatTypeCounts?: BillingSeatTypeCountsView;
+  appliedDiscounts?: BillingAppliedDiscountView[];
+  upcomingSeatChanges?: BillingUpcomingSeatChangeView[];
+  seatOptions?: BillingSeatOptionsView;
+  billingSchedule?: BillingScheduleSummaryView;
+  wallet?: BillingWalletSummaryView;
+  autoReload?: BillingAutoReloadSummaryView;
+  seatPreferences?: BillingSeatPreferencesSummaryView;
+}
+
+export interface WorkspaceSeatAmountBreakdownView {
+  amount: number;
+  taxAmount: number;
+  amountExcludingTax: number;
+}
+
+export interface WorkspaceSeatLineItemView {
+  seatType: 'default' | 'prolite';
+  quantity: number;
+  unitAmount: number;
+  subtotalAmount: number;
+  taxBehavior?: string;
+}
+
+export interface WorkspaceSeatRecurringSummaryView {
+  priceInterval?: string;
+  seatQuantities: Array<{ seatType: 'default' | 'prolite'; quantity: number }>;
+  subtotalAmount: number;
+  discountAmount: number;
+  amountDue: WorkspaceSeatAmountBreakdownView;
+  lineItems: WorkspaceSeatLineItemView[];
+}
+
+export interface WorkspaceSeatAdjustPreviewRequest {
+  executorAccountId: string;
+  defaultSeats: number;
+  proliteSeats?: number;
+  autoApplySeatsPromo?: boolean;
+  flowId?: string;
+  mutationAttemptId?: string;
+}
+
+export interface WorkspaceSeatAdjustPreviewView {
+  flowId: string;
+  mutationAttemptId: string;
+  currency: string;
+  changeEffectiveAt?: string;
+  effectiveOn?: string | null;
+  prorationQuoteId?: string | null;
+  operationRequiresPayment?: boolean | null;
+  amountDue: WorkspaceSeatAmountBreakdownView;
+  appliedBalance?: number;
+  currentRecurring: WorkspaceSeatRecurringSummaryView;
+  proposedRecurring: WorkspaceSeatRecurringSummaryView;
+  defaultPaymentMethod?: {
+    brand?: string;
+    last4?: string;
+  };
+  occupiedSeats: {
+    default: number;
+    prolite: number;
+    totalFixed: number;
+  };
+  requestedSeats: {
+    default: number;
+    prolite: number;
+    totalFixed: number;
+  };
+}
+
+export interface WorkspaceSeatAdjustUpdateRequest {
+  executorAccountId: string;
+  defaultSeats: number;
+  proliteSeats?: number;
+  autoApplySeatsPromo?: boolean;
+  flowId: string;
+  mutationAttemptId: string;
+  prorationQuoteId?: string | null;
+}
+
+export interface WorkspaceSeatAdjustUpdateResultView {
+  accepted: true;
+  flowId: string;
+  mutationAttemptId: string;
+  requestedSeats: {
+    default: number;
+    prolite: number;
+  };
+  refreshed: boolean;
+  refreshError?: string;
+  subscription?: SubscriptionDetailView;
+  billing?: BillingDetailView;
 }
 
 export interface AccountActivityView {
@@ -697,6 +874,7 @@ export interface UnifiedAccountDetailView extends UnifiedAccountSummaryView {
   residentialProxy?: ResidentialProxyConfig;
   personalPlan: PersonalPlan;
   session?: ChatGptSessionInput;
+  adminSession?: AdminPortalSessionStatusView;
   personalSpace: {
     id: string;
     remoteAccountId?: string;

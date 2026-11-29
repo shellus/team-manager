@@ -251,6 +251,20 @@ export async function buildUnifiedApp({ config, database, artifactStore, transpo
       : workspaceOperations.lookupPromotion(target.workspaceId!, c.req.param('id'), { promoCode: body.promoCode }));
   });
   api.get('/accounts/:id/session', (c) => wrap(c, () => accounts.session(c.req.param('id'))));
+  api.get('/accounts/:id/admin-session', (c) => wrap(c, () => accounts.adminSessionStatus(c.req.param('id'))));
+  api.put('/accounts/:id/admin-session', async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    return wrap(c, () => accounts.saveAdminSession(c.req.param('id'), body));
+  });
+  api.post('/accounts/:id/admin-session', async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    return wrap(c, () => accounts.saveAdminSession(c.req.param('id'), body));
+  });
+  api.delete('/accounts/:id/admin-session', (c) => wrap(c, () => accounts.clearAdminSession(c.req.param('id'))));
+  api.post('/accounts/:id/admin-session/check', async (c) => {
+    const body = await c.req.json().catch(() => ({})) as { workspaceId?: string };
+    return wrap(c, () => workspaceOperations.checkAdminSession(c.req.param('id'), body.workspaceId));
+  });
   api.patch('/accounts/:id', async (c) => {
     const body = await c.req.json().catch(() => ({}));
     return wrap(c, () => accounts.update(c.req.param('id'), body));
@@ -407,6 +421,46 @@ export async function buildUnifiedApp({ config, database, artifactStore, transpo
     const body = await c.req.json().catch(() => ({})) as { executorAccountId?: string; promoCode?: string; acknowledgeRenewal?: boolean };
     if (!body.executorAccountId) return c.json({ ok: false, error: '缺少 executorAccountId' }, 400);
     return wrap(c, () => workspaceOperations.applyPromotion(c.req.param('id'), body.executorAccountId!, body));
+  });
+  api.post('/workspaces/:id/seats/preview', async (c) => {
+    const body = await c.req.json().catch(() => ({})) as {
+      executorAccountId?: string;
+      defaultSeats?: number;
+      proliteSeats?: number;
+      autoApplySeatsPromo?: boolean;
+      flowId?: string;
+      mutationAttemptId?: string;
+    };
+    if (!body.executorAccountId) return c.json({ ok: false, error: '缺少 executorAccountId' }, 400);
+    if (body.defaultSeats === undefined) return c.json({ ok: false, error: '缺少 defaultSeats' }, 400);
+    return wrap(c, () => workspaceOperations.previewSeatAdjustment(c.req.param('id'), body.executorAccountId!, {
+      defaultSeats: body.defaultSeats!,
+      proliteSeats: body.proliteSeats,
+      autoApplySeatsPromo: body.autoApplySeatsPromo,
+      flowId: body.flowId,
+      mutationAttemptId: body.mutationAttemptId
+    }));
+  });
+  api.post('/workspaces/:id/seats/update', async (c) => {
+    const body = await c.req.json().catch(() => ({})) as {
+      executorAccountId?: string;
+      defaultSeats?: number;
+      proliteSeats?: number;
+      autoApplySeatsPromo?: boolean;
+      flowId?: string;
+      mutationAttemptId?: string;
+      prorationQuoteId?: string | null;
+    };
+    if (!body.executorAccountId) return c.json({ ok: false, error: '缺少 executorAccountId' }, 400);
+    if (body.defaultSeats === undefined) return c.json({ ok: false, error: '缺少 defaultSeats' }, 400);
+    return wrap(c, () => workspaceOperations.updateSeats(c.req.param('id'), body.executorAccountId!, {
+      defaultSeats: body.defaultSeats!,
+      proliteSeats: body.proliteSeats,
+      autoApplySeatsPromo: body.autoApplySeatsPromo,
+      flowId: body.flowId,
+      mutationAttemptId: body.mutationAttemptId,
+      prorationQuoteId: body.prorationQuoteId
+    }));
   });
   api.post('/workspaces/:id/seat-slots', async (c)=>{const body=await c.req.json().catch(()=>({})) as any;if(!body.executorAccountId)return c.json({ok:false,error:'缺少执行账号'},400);const {executorAccountId,...input}=body;return wrap(c,()=>seatSlots.create(c.req.param('id'),executorAccountId,input));});
   api.patch('/workspaces/:id/seat-slots/:slotId', async (c)=>{const body=await c.req.json().catch(()=>({})) as any;if(!body.executorAccountId)return c.json({ok:false,error:'缺少执行账号'},400);const {executorAccountId,...input}=body;return wrap(c,()=>seatSlots.update(c.req.param('id'),c.req.param('slotId'),executorAccountId,input));});

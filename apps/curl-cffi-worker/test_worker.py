@@ -34,6 +34,19 @@ class FetchPayloadTests(unittest.TestCase):
 
         self.assertEqual(parsed["base_url"], worker.CODEX_AUTH_BASE_URL)
 
+    def test_accepts_admin_portal_request(self):
+        parsed = worker.parse_fetch_payload(
+            {
+                "method": "POST",
+                "baseUrl": "https://admin.openai.com",
+                "path": "/api/workspaces/00000000-0000-0000-0000-000000000000/billing/seats/preview",
+                "headers": {"x-admin-portal-client": "csr"},
+                "body": "{}",
+            }
+        )
+
+        self.assertEqual(parsed["base_url"], worker.ADMIN_PORTAL_BASE_URL)
+
     def test_rejects_unknown_upstream_base_url(self):
         with self.assertRaisesRegex(ValueError, "unsupported upstream base URL"):
             worker.parse_fetch_payload(

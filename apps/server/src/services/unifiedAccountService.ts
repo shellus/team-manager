@@ -2,6 +2,8 @@ import { sql, type Kysely } from 'kysely';
 import {
   type AccountDeletionPreview,
   type AccountDeletionResult,
+  type AdminPortalSessionStatusView,
+  parseAdminPortalSessionInput,
   parseChatGptSessionInput,
   type BulkUpdateAccountsRequest,
   type BulkUpdateAccountsResult,
@@ -49,11 +51,13 @@ export class UnifiedAccountService {
 
   async create(input: {
     email?: unknown; groupId?: unknown; remark?: unknown; isBanned?: unknown;
-    session?: unknown; proxy?: unknown;
+    session?: unknown; adminSession?: unknown; proxy?: unknown;
   }): Promise<UnifiedAccountDetailView> {
     try {
       const parsed = input.session === undefined ? undefined : parseChatGptSessionInput(input.session);
       if (parsed && 'error' in parsed) throw new ServiceError(400, parsed.error);
+      const parsedAdminSession = input.adminSession === undefined ? undefined : parseAdminPortalSessionInput(input.adminSession);
+      if (parsedAdminSession && 'error' in parsedAdminSession) throw new ServiceError(400, parsedAdminSession.error);
       const email = string(input.email) || parsed?.user.email || '';
       if (!email) throw new ServiceError(400, '缺少账号邮箱或 Session');
       if (parsed && normalizeEmail(parsed.user.email) !== normalizeEmail(email)) {
@@ -66,9 +70,18 @@ export class UnifiedAccountService {
         isBanned: input.isBanned === true
       });
       if (parsed) await this.saveSession(created.account.id, created.personalSpace.id, parsed, 'manual_create');
+      if (parsedAdminSession) {
+        await this.sessions.saveAdminSession({
+          accountId: created.account.id,
+          cookies: parsedAdminSession.cookies,
+          tenantId: parsedAdminSession.tenantId ?? null,
+          actorId: parsedAdminSession.actorId ?? null,
+          source: parsedAdminSession.source ?? 'manual_create'
+        });
+      }
       const proxy = string(input.proxy);
       if (proxy) await this.operational.setProxy(created.account.id, proxy);
-      await this.#activity.log({accountId:created.account.id,kind:'account_created',payload:{groupId:created.account.group_id,email:created.account.email,hasSession:Boolean(parsed)}});
+      await this.#activity.log({accountId:created.account.id,kind:'account_created',payload:{groupId:created.account.group_id,email:created.account.email,hasSession:Boolean(parsed),hasAdminSession:Boolean(parsedAdminSession)}});
       return this.detail(created.account.id);
     } catch (error) {
       throw asServiceError(error);
@@ -77,7 +90,7 @@ export class UnifiedAccountService {
 
   async update(id: string, input: {
     groupId?: unknown; remark?: unknown; isBanned?: unknown;
-    limitType?: unknown; proxy?: unknown; session?: unknown;
+    limitType?: unknown; proxy?: unknown; session?: unknown; adminSession?: unknown;
   }): Promise<UnifiedAccountDetailView> {
     try {
       const existing = await this.#accounts.findById(id);
@@ -90,6 +103,10 @@ export class UnifiedAccountService {
       if (parsedSession && normalizeEmail(parsedSession.user.email) !== existing.normalized_email) {
         throw new ServiceError(409, 'Session 邮箱与账号邮箱不匹配');
       }
+      const parsedAdminSession = input.adminSession === undefined || input.adminSession === null
+        ? undefined
+        : parseAdminPortalSessionInput(input.adminSession);
+      if (parsedAdminSession && 'error' in parsedAdminSession) throw new ServiceError(400, parsedAdminSession.error);
       await this.#accounts.update(id, {
         ...(typeof input.groupId === 'string' ? { groupId: input.groupId } : {}),
         ...(typeof input.remark === 'string' || input.remark === null ? { remark: input.remark } : {}),
@@ -102,6 +119,17 @@ export class UnifiedAccountService {
       if (parsedSession) {
         const personal = await this.db.selectFrom('personal_spaces').select('id').where('account_id', '=', id).executeTakeFirstOrThrow();
         await this.saveSession(id, personal.id, parsedSession, 'manual_replace');
+      }
+      if (input.adminSession === null) {
+        await this.sessions.deleteAdminSession(id);
+      } else if (parsedAdminSession) {
+        await this.sessions.saveAdminSession({
+          accountId: id,
+          cookies: parsedAdminSession.cookies,
+          tenantId: parsedAdminSession.tenantId ?? null,
+          actorId: parsedAdminSession.actorId ?? existing.remote_user_id ?? null,
+          source: parsedAdminSession.source ?? 'manual_replace'
+        });
       }
       await this.#activity.log({accountId:id,kind:'account_updated',payload:{fields:Object.keys(input)}});
       return this.detail(id);
@@ -450,6 +478,56 @@ export class UnifiedAccountService {
     const session = await this.sessions.currentSession(id);
     if (!session) throw new ServiceError(404, '账号没有 Session');
     return session;
+  }
+
+  async adminSessionStatus(id: string): Promise<AdminPortalSessionStatusView> {
+    if (!await this.#accounts.findById(id)) throw new ServiceError(404, '账号不存在');
+    return this.sessions.getAdminSessionStatus(id);
+  }
+
+  async saveAdminSession(id: string, input: unknown): Promise<AdminPortalSessionStatusView> {
+    try {
+      const account = await this.#accounts.findById(id);
+      if (!account) throw new ServiceError(404, '账号不存在');
+      const parsed = parseAdminPortalSessionInput(input);
+      if ('error' in parsed) throw new ServiceError(400, parsed.error);
+      const status = await this.sessions.saveAdminSession({
+        accountId: id,
+        cookies: parsed.cookies,
+        tenantId: parsed.tenantId ?? null,
+        actorId: parsed.actorId ?? account.remote_user_id ?? null,
+        source: parsed.source ?? 'api_import',
+        status: 'unknown',
+        checkedAt: null
+      });
+      await this.#activity.log({
+        accountId: id,
+        kind: 'account_admin_session_updated',
+        payload: {
+          cookieCount: status.cookieCount,
+          hasAuthCookie: status.hasAuthCookie,
+          source: status.source ?? 'api_import'
+        }
+      });
+      return status;
+    } catch (error) {
+      throw asServiceError(error);
+    }
+  }
+
+  async clearAdminSession(id: string): Promise<{ cleared: true }> {
+    try {
+      if (!await this.#accounts.findById(id)) throw new ServiceError(404, '账号不存在');
+      await this.sessions.deleteAdminSession(id);
+      await this.#activity.log({
+        accountId: id,
+        kind: 'account_admin_session_cleared',
+        payload: {}
+      });
+      return { cleared: true };
+    } catch (error) {
+      throw asServiceError(error);
+    }
   }
 
   async createGroup(name: string) {

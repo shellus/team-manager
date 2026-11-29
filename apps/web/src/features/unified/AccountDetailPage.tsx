@@ -51,6 +51,7 @@ import { errorMessage } from "../../api.js";
 import { useUrlPagination } from "../../components/urlPagination.js";
 import { AccountWorkspacePanel } from "./AccountWorkspacePanel.js";
 import { AccountDeletionModal } from "./AccountDeletionModal.js";
+import { AdminSessionModal } from "./AdminSessionModal.js";
 import {
   resolvePersonalSpaceTab,
   selectPersonalSpaceTabParams,
@@ -165,7 +166,7 @@ export function AccountDetailPage() {
                   key: "management",
                   label: "账号管理",
                   children: (
-                    <Management account={account} />
+                    <Management account={account} onAccountChanged={load} />
                   ),
                 },
                 {
@@ -267,6 +268,7 @@ function Overview({
           children: <Space><Tag color="blue">{primaryPlanLabel(account.primaryPlan)}</Tag><Typography.Text type="secondary">{lifecycleLabel(account.primaryPlanLifecycle)}</Typography.Text></Space>,
         },
         { key: "health", label: "访问凭证健康", children: invalidContexts.length > 0 ? <Tag color="warning">存在异常</Tag> : account.accessContexts.length > 0 && account.accessContexts.every((item) => item.status === "valid") ? <Tag color="success">有效</Tag> : "未验证" },
+        { key: "admin-session", label: "Admin Console Session", children: renderAdminSessionTag(account.adminSession) },
         { key: "remote-user-id", label: "ChatGPT User ID", children: account.remoteUserId ? <Typography.Text copyable>{account.remoteUserId}</Typography.Text> : "—" },
         { key: "remote-account-id", label: "Personal Account ID", children: account.personalSpace.remoteAccountId ? <Typography.Text copyable>{account.personalSpace.remoteAccountId}</Typography.Text> : "—" },
         { key: "limit", label: "限额类型", children: account.limitType },
@@ -288,17 +290,137 @@ function Overview({
   );
 }
 
-export function Management({ account }: { account: UnifiedAccountDetailView }) {
+export function Management({
+  account,
+  onAccountChanged,
+}: {
+  account: UnifiedAccountDetailView;
+  onAccountChanged?: () => Promise<void>;
+}) {
+  const productMessage = useProductMessage();
+  const productModal = useProductModal();
+  const [modalOpen, setModalOpen] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [checkFeedback, setCheckFeedback] = useState<{ type: "success" | "error"; message: string }>();
+  const adminSession = account.adminSession;
+
+  const handleCheck = async () => {
+    setChecking(true);
+    setCheckFeedback(undefined);
+    try {
+      const result = await unifiedApi.checkAccountAdminSession(account.id);
+      if (result.valid) {
+        const msg = `Admin Console Session 有效${result.tenantId ? `（Tenant: ${result.tenantId}）` : ""}`;
+        setCheckFeedback({ type: "success", message: msg });
+        productMessage.success(msg);
+      } else {
+        const msg = result.error || "Admin Console Session 无效或已过期";
+        setCheckFeedback({ type: "error", message: msg });
+        productMessage.error(msg);
+      }
+      await onAccountChanged?.();
+    } catch (reason) {
+      const msg = errorMessage(reason, "Admin Console Session 检查失败");
+      setCheckFeedback({ type: "error", message: msg });
+      productMessage.error(msg);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleClear = () => {
+    productModal.confirm({
+      title: "清除 Admin Console Session？",
+      content: "清除后该账号将无法调用 admin.openai.com 新接口（例如调整席位数），账单刷新将回退到 chatgpt.com 接口；现有 chatgpt.com Session 不受影响。",
+      okText: "确认清除",
+      okButtonProps: { danger: true },
+      cancelText: "取消",
+      onOk: async () => {
+        setClearing(true);
+        setCheckFeedback(undefined);
+        try {
+          await unifiedApi.clearAccountAdminSession(account.id);
+          productMessage.success("Admin Console Session 已清除");
+          await onAccountChanged?.();
+        } catch (reason) {
+          productMessage.error(errorMessage(reason, "清除失败"));
+        } finally {
+          setClearing(false);
+        }
+      },
+    });
+  };
+
   return (
-    <Descriptions
-      bordered
-      column={{ xs: 1, sm: 2 }}
-      items={[
-        { key: "proxy", label: "出口代理", children: proxyLabel(account) },
-        { key: "session", label: "本地 Session", children: account.hasSession ? "可用" : "无" },
-      ]}
-    />
+    <Space direction="vertical" size={16} className="panel-stack">
+      <Descriptions
+        bordered
+        column={{ xs: 1, sm: 2 }}
+        items={[
+          { key: "proxy", label: "出口代理", children: proxyLabel(account) },
+          { key: "session", label: "本地 Session", children: account.hasSession ? "可用" : "无" },
+          {
+            key: "admin-session",
+            label: "Admin Console Session",
+            children: (
+              <Space wrap>
+                {renderAdminSessionTag(adminSession)}
+                {adminSession?.configured && (
+                  <Typography.Text type="secondary">
+                    {adminSession.cookieCount} 个 Cookie
+                    {adminSession.tenantId ? ` · ${adminSession.tenantId}` : ""}
+                  </Typography.Text>
+                )}
+              </Space>
+            ),
+          },
+          {
+            key: "admin-session-checked",
+            label: "Admin Session 最近检查",
+            children: adminSession?.checkedAt ? formatTime(adminSession.checkedAt) : "—",
+          },
+        ]}
+      />
+      <Space wrap>
+        <Button type="primary" onClick={() => setModalOpen(true)}>
+          {adminSession?.configured ? "更新 Admin Console Session" : "导入 Admin Console Session"}
+        </Button>
+        <Button
+          disabled={!adminSession?.configured}
+          loading={checking}
+          onClick={() => void handleCheck()}
+        >
+          检查有效性
+        </Button>
+        {adminSession?.configured && (
+          <Button danger loading={clearing} onClick={handleClear}>
+            清除 Admin Session
+          </Button>
+        )}
+      </Space>
+      {checkFeedback && (
+        <Alert type={checkFeedback.type} showIcon closable message={checkFeedback.message} onClose={() => setCheckFeedback(undefined)} />
+      )}
+      <AdminSessionModal
+        accountId={account.id}
+        accountEmail={account.email}
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        onSaved={async () => {
+          setCheckFeedback(undefined);
+          await onAccountChanged?.();
+        }}
+      />
+    </Space>
   );
+}
+
+function renderAdminSessionTag(adminSession?: UnifiedAccountDetailView["adminSession"]) {
+  if (!adminSession?.configured) return <Tag>未配置</Tag>;
+  if (adminSession.status === "valid") return <Tag color="success">有效</Tag>;
+  if (adminSession.status === "invalid") return <Tag color="error">已失效</Tag>;
+  return <Tag color="processing">待验证</Tag>;
 }
 
 export function proxyLabel(account: Pick<UnifiedAccountDetailView, "proxyConfigured" | "residentialProxy">): string {
