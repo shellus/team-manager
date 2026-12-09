@@ -19,4 +19,11 @@ describe('operation drawer model', () => {
     expect(operationPhaseLabel('personal_subscription_upgrade_verified')).toBe('升级已生效');
     expect(operationTypeLabel('import_account')).toBe('import account');
   });
+
+  it('以中文显示已结束的凭证投放历史并隐藏清理操作', () => {
+    const history = operation({ type: 'deploy_workspace_credential', phase: 'deployed', status: 'succeeded' });
+    expect(operationTypeLabel(history.type)).toBe('历史凭证投放');
+    expect(operationPhaseLabel(history.phase)).toBe('已投放');
+    expect(operationDrawerActions(history)).toEqual({ remove: false });
+  });
 });

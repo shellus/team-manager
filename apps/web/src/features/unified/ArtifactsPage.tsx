@@ -285,7 +285,7 @@ export function ArtifactsPage() {
               ]}
             />
           </Form.Item>
-          <Form.Item name="poolGroupId" label="号池分组 ID（可选）">
+          <Form.Item name="poolGroupId" label="凭证分组（可选）">
             <Select
               allowClear
               options={poolGroups.map((group) => ({

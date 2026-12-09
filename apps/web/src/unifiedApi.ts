@@ -255,7 +255,6 @@ export const unifiedApi = {
       poolGroupId,
     }),
   updateCredential: (credentialId: string, body: Record<string, unknown>) => request<unknown>('PATCH', `/credentials/${credentialId}`, body),
-  deployCredential: (credentialId: string, body: Record<string, unknown>) => request<unknown>('POST', `/credentials/${credentialId}/deploy`, body),
   deleteCredential: (credentialId: string) => request<boolean>('DELETE', `/credentials/${credentialId}`),
   refreshCredentialQuota: (credentialId: string) => request<unknown>('POST', `/credentials/${credentialId}/quota/refresh`),
   credentialPoolGroups: () => request<CredentialPoolGroupView[]>('GET', '/credential-pool-groups'),

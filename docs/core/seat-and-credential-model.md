@@ -8,7 +8,7 @@
 
 `Account` 是唯一受管 ChatGPT 登录身份，以规范化邮箱唯一。账号不是某种角色：它可以没有 Workspace、管理多个 Workspace，也可以在其他 Workspace 中只是普通成员。
 
-`AccountGroup` 是结构化运营分组。账号恰好属于一个分组；分组有稳定 ID，可重命名。账号分组与凭证号池分组完全独立。
+`AccountGroup` 是结构化运营分组。账号恰好属于一个分组；分组有稳定 ID，可重命名。账号分组与凭证分组完全独立。
 
 `Workspace` 是独立 Team/Business 空间，以远端 Workspace account ID 唯一。它不永久属于某个账号。账号与 Workspace 的关系由 `WorkspaceMembership` 表达：
 

@@ -11,7 +11,7 @@
 - 完整 Session 读取/更新，个人订阅、账单、额度、设置、Activity Log 与账号分组排序；
 - Workspace 订阅、结构化账单/发票、全部已支持设置的单项更新，以及成员/邀请变更后的凭证资格重算；
 - SeatSlot CRUD、释放、人工/公开换号历史、到期提醒去重、派生到期状态和可选移除；
-- OAuth/PAT、凭证原文、替换/停用/删除、号池分组、额度刷新和可配置 CPA 原子投放；
+- OAuth/PAT、凭证文件制品、替换、停用、删除、凭证分组和额度刷新；
 - TeamCode 持久订单调度、启动恢复、运行/暂停/重试/删除；通知测试/投递/重试；系统设置；
 - trace、rrweb、凭证和隔离制品的文件索引、哈希复核、认领/丢弃、保留周期、宽限期和孤儿清理；正文只保存在受控文件制品中；
 - operation、订单、通知、席位到期与制品清理后台任务随服务启动并在关闭时停止。
@@ -38,7 +38,7 @@
 - `GET /accounts/:id/session`：管理员读取完整 Session；更新与账号资料统一使用 `PATCH /accounts/:id`。
 - `GET /workspaces/:id/billing`、`GET /workspaces/:id/billing/invoices/:invoiceId`：结构化账单和发票；普通页面合同不透传原始载荷。
 - `GET/POST/PATCH/DELETE /workspaces/:id/seat-slots`：客户席位管理；公开换号仍使用 `/public/seat-slots/:seatKey`。
-- `GET/POST/PATCH/DELETE /credential-pool-groups` 与凭证停用、重新授权、替换、投放和删除 API；正文不进入 Web UI。
+- `GET/POST/PATCH/DELETE /credential-pool-groups` 与凭证停用、重新授权、替换和删除 API；正文不进入 Web UI。
 - `GET/POST /artifacts`、`GET /artifacts/:kind/:id`、`DELETE /artifacts/:kind/:id`：trace、rrweb 与隔离制品管理；删除遵守隔离和宽限期。
 - `POST /team-orders/run`、维护关系运行/暂停/重试/删除 API。
 - `POST /settings/notification-policies/:kind/test` 和投递历史 API。
@@ -84,13 +84,12 @@
 - [x] D3. 到期提醒、派生到期状态和可选远端移除策略由持久后台任务执行；成功或最终失败后不再调度。
 - [x] D4. 公开换号接口返回当前操作步骤和历史；刷新页面后进度与结果不丢失。
 
-### 阶段 E：凭证与号池
+### 阶段 E：凭证与分组
 
 - [x] E1. 支持 OAuth 和 PAT 两种凭证创建。
-- [x] E2. 凭证支持停用、重新授权、替换、投放和受控删除；JSON 正文仅作文件制品，不提供 Web 原文入口。
+- [x] E2. 凭证支持停用、重新授权、替换和受控删除；JSON 正文仅作文件制品，不提供 Web 原文入口。
 - [x] E3. CredentialPoolGroup 支持列表、创建、重命名、排序和安全删除。
 - [x] E4. Membership/Invitation 生命周期变化自动重算凭证资格，保留历史而不伪造上游撤销。
-- [x] E5. CPA 投放使用可配置文件目标和原子替换，投放结果进入操作记录。
 
 ### 阶段 F：订单、通知与文件制品
 

@@ -34,6 +34,7 @@ export class OperationService {
 
   async remove(id: string): Promise<boolean> {
     const row = await this.requireRow(id);
+    if (row.kind === 'deploy_workspace_credential') throw new ServiceError(409, '历史凭证投放记录仅供查看');
     if (!terminal(row.status)) throw new ServiceError(409, '运行中的操作不能清理');
     await this.#operations.remove(row.id);
     return true;

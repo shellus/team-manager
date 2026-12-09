@@ -21,6 +21,8 @@ import { TeamOrderService } from '../services/teamOrderService.js';
 import { NotificationService } from '../services/notificationService.js';
 import { BillingRepository } from '../repositories/billingRepository.js';
 import { AccountOperationalRepository } from '../repositories/accountOperationalRepository.js';
+import { ActivityLogRepository } from '../repositories/activityLogRepository.js';
+import { SettingsRepository } from '../repositories/settingsRepository.js';
 import { hashPassword } from '../auth/password.js';
 
 const adminUrl = process.env.TEAMMGR_TEST_ADMIN_DATABASE_URL;
@@ -1226,6 +1228,43 @@ test('统一账号 PostgreSQL 模型与 API', { skip: !adminUrl, timeout: 60_000
       assert.equal(Object.hasOwn(fixedMemberCard, 'source'), false, '席位概览不暴露底层来源字段');
       assert.equal((await app.request('/api/overview/workspaces', { headers })).status, 404, '旧 Workspace 概览 API 不保留兼容入口');
       assert.equal((await app.request('/api/settings/system/form-preferences', { method: 'PUT', headers, body: JSON.stringify({ country: 'US' }) })).status, 200);
+
+      const retiredCredentialId = scopedCredentials[0]!.id;
+      const retiredEndpoint = await app.request(`/api/credentials/${retiredCredentialId}/deploy`, {
+        method: 'POST', headers, body: '{}'
+      });
+      assert.equal(retiredEndpoint.status, 404);
+      assert.deepEqual(await retiredEndpoint.json(), { ok: false, error: 'API 不存在' });
+
+      const retiredSetting = 'credential_deployment_targets';
+      const legacySettings = new SettingsRepository(db, new SecretCipher('0'.repeat(64), 'test-v1'));
+      await legacySettings.setValue(retiredSetting, { targets: {} });
+      const shownSettings = await app.request('/api/settings/system', { headers });
+      assert.equal(shownSettings.status, 200);
+      assert.equal((await shownSettings.json() as any).data.some((row: { key: string }) => row.key === retiredSetting), false);
+      for (const key of [retiredSetting, `%20${retiredSetting}%20`]) {
+        assert.equal((await app.request(`/api/settings/system/${key}`, {
+          method: 'PUT', headers, body: '{}'
+        })).status, 404);
+      }
+      assert.equal((await app.request(`/api/settings/system/${retiredSetting}`, { method: 'DELETE', headers })).status, 404);
+      assert.deepEqual(await legacySettings.value(retiredSetting), { targets: {} });
+
+      const histories = new ActivityLogRepository(db);
+      await histories.log({ accountId: first.account.id, workspaceId: workspace.id, kind: 'credential_deployed' });
+      const displayedActivity = (await histories.list({ accountId: first.account.id, limit: 1 }))[0];
+      assert.equal(displayedActivity?.title, '历史凭证投放');
+      const historicalOperation = await db.insertInto('automation_operations').values({
+        account_id: first.account.id, workspace_id: workspace.id, target_group_id: null,
+        kind: 'deploy_workspace_credential', status: 'succeeded', phase: 'deployed', progress: 100,
+        idempotency_key: 'historical-credential-deployment', external_operation_id: null,
+        safe_request_summary: {}, result_summary: {}, error_code: null, error_message: null, completed_at: new Date()
+      }).returning('id').executeTakeFirstOrThrow();
+      const historicalOperationPath = `/api/operations/${historicalOperation.id}`;
+      assert.equal((await app.request(historicalOperationPath, { method: 'DELETE', headers })).status, 409);
+      const historicalResponse = await app.request(historicalOperationPath, { headers });
+      assert.equal(historicalResponse.status, 200);
+      assert.equal((await historicalResponse.json() as any).data.type, 'deploy_workspace_credential');
 
       await db.insertInto('team_order_maintenances').values({workspace_id:workspace.id,executor_account_id:first.account.id,enabled:true,last_run_at:null,promo_code:null,country:'US',currency:'USD',next_run_at:new Date(),pause_reason:null,last_success_at:null,last_error:null}).execute();
       await db.insertInto('team_upgrade_orders').values({workspace_id:workspace.id,executor_account_id:first.account.id,external_order_id:null,checkout_url:null,expires_at:null,status:'running',configuration_snapshot:{country:'US',currency:'USD'},source:'manual',scheduled_for:new Date(),task_id:null,stripe_created_at:null,retry_at:null,attempt_count:1,error_message:null,completed_at:null}).execute();

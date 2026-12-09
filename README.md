@@ -36,7 +36,7 @@ Team Manager 是以“账号 + Workspace”为核心的 ChatGPT 运营后台。�
 - 账号详情内切换 Workspace；成员与邀请合并显示，并可从 owner 行单选 Workspace 的首选管理账号；账单集中呈现订阅、续费、金额、计费席位、支付方式和发票，并可校验和应用现有 Workspace 优惠码；凭证严格按 `Account × Workspace` 显示。
 - 客户联系方式、备注、价格、到期日和显式到期提醒开关合并显示在账号 Workspace 的成员与邀请列表；提醒默认开启，只有同时设置到期日的席位才进入提醒调度。
 - Team 升级订单维护、逐渠道幂等的有限重试通知、包含明细与管理入口的客户席位到期任务，以及独立的席位概览和母号概览页面。
-- OAuth/PAT 创建、替换、重新授权、号池排序与 CPA 原子投放。
+- OAuth/PAT 凭证创建、替换、重新授权、停用、删除和额度刷新，支持本地凭证分组与排序。
 - HTTP trace、rrweb、凭证与隔离制品的文件索引、结构化日志、rrweb 回放、哈希复核和保留生命周期；Web UI 不展示或下载正文。
 
 个人 Memory 的 PATCH 写入协议已经验证；当前值读取在上游实测返回 405，因此界面保持三态未知，不把未知伪装为关闭。只有账号 Session 在专用编辑弹窗中完整显示和保存；其他 JSON 正文不进入 Web UI。已登录管理界面右下角常驻 rrweb 调试按钮，由管理员手动开始和结束录制；录制按本项目的私有管理边界保留完整输入原文，只通过可视化回放使用。
@@ -108,5 +108,5 @@ corepack pnpm --filter @team-manager/server db:migrate
 - [运营可见性恢复实施计划](./docs/plans/operational-visibility-restoration.md)
 - [固定 GPT 席位自助管理计划](./docs/plans/fixed-gpt-seat-self-service-management.md)
 - [Team 升级订单维护](./docs/guide/team-order-maintenance.md)
-- [凭证号池填充](./docs/guide/fill-credential-pool.md)
+- [Workspace 凭证准备与验证](./docs/guide/fill-credential-pool.md)
 - [ChatGPT Web 协议样本](./docs/dev-spec/chatgpt-backend-api/README.md)

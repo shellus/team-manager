@@ -341,7 +341,6 @@ export async function buildUnifiedApp({ config, database, artifactStore, transpo
   api.patch('/credentials/:credentialId', async (c) => { const body=await c.req.json().catch(()=>({})) as any; return wrap(c,()=>credentials.setStatus(c.req.param('credentialId'),body.status)); });
   api.delete('/credentials/:credentialId', (c) => wrap(c, () => credentials.remove(c.req.param('credentialId'))));
   api.post('/credentials/:credentialId/quota/refresh', (c) => wrap(c, () => credentials.refreshQuota(c.req.param('credentialId'))));
-  api.post('/credentials/:credentialId/deploy', async (c) => {const body=await c.req.json().catch(()=>({})) as any;return wrap(c,()=>credentials.deploy(c.req.param('credentialId'),body));});
   api.get('/credential-pool-groups', (c) => wrap(c, () => credentials.poolGroups()));
   api.post('/credential-pool-groups', async (c) => {const body=await c.req.json().catch(()=>({})) as any;return wrap(c,()=>credentials.createPoolGroup(body.name));});
   api.patch('/credential-pool-groups/:id', async (c) => {const body=await c.req.json();return wrap(c,()=>credentials.updatePoolGroup(c.req.param('id'),body));});

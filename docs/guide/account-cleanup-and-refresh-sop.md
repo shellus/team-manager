@@ -86,7 +86,7 @@ Team Manager 中必须区分以下事实：
 
 ### 5.2 备注和分组
 
-无用备注通过 `PATCH /api/accounts/:id` 提交 `{ "remark": null }` 清除。分组迁移先固定账号 ID 集合，再通过 `PATCH /api/accounts/bulk` 一次提交；确认分组为空后才调用 `DELETE /api/account-groups/:id`。账号分组与凭证号池分组完全独立。
+无用备注通过 `PATCH /api/accounts/:id` 提交 `{ "remark": null }` 清除。分组迁移先固定账号 ID 集合，再通过 `PATCH /api/accounts/bulk` 一次提交；确认分组为空后才调用 `DELETE /api/account-groups/:id`。账号分组与凭证分组完全独立。
 
 ## 6. 三类 Workspace 与备用 owner
 

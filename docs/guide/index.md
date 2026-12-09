@@ -56,4 +56,4 @@ Business 支持：
 
 ## 凭证
 
-凭证始终绑定“账号 × Workspace”。跨 Workspace 必须重新授权或创建 PAT，不能修改 JSON 字段复用。凭证正文是文件制品，数据库只保存索引和哈希。
+凭证始终绑定“账号 × Workspace”。跨 Workspace 必须重新授权或创建 PAT，不能修改 JSON 字段复用。凭证正文是文件制品，数据库只保存索引和哈希。批量准备账号、席位与凭证时，参见 [Workspace 凭证准备与验证](./fill-credential-pool)。

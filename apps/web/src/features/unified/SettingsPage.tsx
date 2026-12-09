@@ -92,7 +92,7 @@ export function SettingsPage() {
       <Card>
         <PageHeader
           title="系统设置"
-          description="通知、号池分组、制品生命周期和 Web 偏好统一保存到 PostgreSQL"
+          description="通知、凭证分组、制品生命周期和 Web 偏好统一保存到 PostgreSQL"
         />
       </Card>
       {error && <Alert type="error" showIcon message={error} />}
@@ -129,7 +129,7 @@ export function SettingsPage() {
               },
               {
                 key: "pools",
-                label: `凭证号池组 (${groups.length})`,
+                label: `凭证分组 (${groups.length})`,
                 children: <CredentialPoolGroups groups={groups} run={run} />,
               },
               {
@@ -450,10 +450,10 @@ function CredentialPoolGroups({
         }
       >
         <Form.Item name="name" rules={[{ required: true }]}>
-          <Input placeholder="新号池组名称" />
+          <Input placeholder="新凭证分组名称" />
         </Form.Item>
         <Button type="primary" htmlType="submit">
-          创建号池组
+          创建凭证分组
         </Button>
       </Form>
     </Space>

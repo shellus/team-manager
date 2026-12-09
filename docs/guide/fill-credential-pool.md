@@ -1,4 +1,4 @@
-# 新账号填充凭证号池 SOP
+# Workspace 凭证准备与验证 SOP
 
 目标是让每个可用 ChatGPT 席位对应一份有效的“账号 × Workspace”凭证，同时避免改动已出租客户席位。
 
@@ -37,7 +37,6 @@
 2. 系统按目标 Workspace 换取 Web Access Token。
 3. 校验远端凭证 Workspace ID 与目标一致；不一致则拒绝保存。
 4. 刷新凭证额度，确认 `wham/usage` 返回目标 Workspace 的窗口。
-5. 如需投放 CPA，将规范凭证文件原子替换到目标号池，并通过号池状态服务刷新验证。
 
 禁止通过改 `account_id`、请求头或文件名跨 Workspace 使用凭证。跨 Workspace 必须重新授权或创建 PAT。
 

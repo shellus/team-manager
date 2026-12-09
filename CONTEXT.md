@@ -10,7 +10,7 @@ _Avoid_: 母号、子号、Team 账号类型
 
 **账号分组（Account Group）**:
 账号唯一归属的本地运营分组。分组拥有稳定身份并可重命名，名称不是账号上的自由字符串。
-_Avoid_: 账号标签、凭证号池分组、Workspace 分类
+_Avoid_: 账号标签、凭证分组、Workspace 分类
 
 **个人空间（Personal Space）**:
 与账号一对一的 ChatGPT 个人上下文，承载 Free、Go、Plus、Pro 5x、Pro 20x、个人支付方式、个人账单和个人设置。
@@ -152,8 +152,8 @@ _Avoid_: 当前成员、空位、已释放席位
 绑定“账号 × Workspace”的 Codex OAuth 或 PAT 凭证。规范 JSON 正文是受控文件制品，数据库只保存关联、索引、哈希、状态和额度快照。
 _Avoid_: 账号全局凭证、可改字段跨 Workspace 的凭证
 
-**凭证号池分组（Credential Pool Group）**:
-用于 CPA/Codex 凭证投放的分组，与账号分组完全独立。
+**凭证分组（Credential Pool Group）**:
+在 Team Manager 内组织 Workspace 凭证的可选分组，可单独命名和排序，与账号分组完全独立。
 _Avoid_: 账号分组、Workspace 分组
 
 **个人套餐变更**:

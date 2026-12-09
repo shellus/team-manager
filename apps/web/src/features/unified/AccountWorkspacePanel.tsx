@@ -892,12 +892,12 @@ function CredentialsPanel({ accountId, workspace, poolGroups, busy, run }: {
     {error && <Alert type="error" showIcon message={error} />}
     <Form form={form} layout="inline" initialValues={{ kind: "pat" }} onFinish={create}>
       <Form.Item name="kind" label="类型"><Select style={{ width: 110 }} options={[{ value: "pat", label: "PAT" }, { value: "oauth", label: "OAuth" }]} /></Form.Item>
-      <Form.Item name="poolGroup" label="号池组"><Select allowClear style={{ width: 180 }} options={poolGroups.map((group) => ({ value: group.id, label: group.name }))} /></Form.Item>
+      <Form.Item name="poolGroup" label="凭证分组"><Select allowClear style={{ width: 180 }} options={poolGroups.map((group) => ({ value: group.id, label: group.name }))} /></Form.Item>
       <Form.Item name="name" label="名称"><Input /></Form.Item>
       <Button type="primary" htmlType="submit" loading={busy === "pat" || busy === "oauth"}>创建凭证</Button>
     </Form>
     <Table rowKey="id" dataSource={workspace.credentials} pagination={pagination} scroll={{ x: 950 }} columns={[
-      { title: "类型", dataIndex: "kind" }, { title: "号池组", render: (_, row) => row.poolGroup?.name ?? "—" }, { title: "状态", dataIndex: "status", render: statusLabel },
+      { title: "类型", dataIndex: "kind" }, { title: "凭证分组", render: (_, row) => row.poolGroup?.name ?? "—" }, { title: "状态", dataIndex: "status", render: statusLabel },
       { title: "额度", render: (_, row) => row.latestQuota ? <Space direction="vertical" size={1}><Tag color={row.latestQuota.status === "success" ? "green" : "red"}>{statusLabel(row.latestQuota.status)}</Tag>{row.latestQuota.windows.map((window) => <Typography.Text key={window.id} type="secondary">{window.label}：{window.usedPercent ?? "—"}% · 重置 {formatTime(window.resetAt)}</Typography.Text>)}</Space> : "未刷新" },
       { title: "操作", fixed: "right", render: (_, row) => <WorkspaceCredentialActions credential={row} run={run} /> },
     ]} />
